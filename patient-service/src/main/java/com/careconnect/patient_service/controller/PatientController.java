@@ -3,9 +3,11 @@ package com.careconnect.patient_service.controller;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
-import com.careconnect.patient_service.model.Patient;
+import com.careconnect.patient_service.dto.PatientRequest;
+import com.careconnect.patient_service.dto.PatientResponse;
 import com.careconnect.patient_service.service.PatientService;
 
 import lombok.RequiredArgsConstructor;
@@ -19,23 +21,25 @@ public class PatientController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Patient create(@RequestBody Patient patient) {
-        return patientService.create(patient);
+    public PatientResponse create(@Valid @RequestBody PatientRequest request) {
+        return patientService.create(request);
     }
 
     @GetMapping
-    public List<Patient> getAll() {
+    public List<PatientResponse> getAll() {
         return patientService.getAll();
     }
 
     @GetMapping("/{id}")
-    public Patient getById(@PathVariable Long id) {
+    public PatientResponse getById(@PathVariable Long id) {
         return patientService.getById(id);
     }
 
     @PutMapping("/{id}")
-    public Patient update(@PathVariable Long id, @RequestBody Patient patient) {
-        return patientService.update(id, patient);
+    public PatientResponse update(
+            @PathVariable Long id,
+            @Valid @RequestBody PatientRequest request) {
+        return patientService.update(id, request);
     }
 
     @DeleteMapping("/{id}")

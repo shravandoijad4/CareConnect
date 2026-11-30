@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: patient-service
+  docker:
+    compose:
+      enabled: false
   datasource:
     url: jdbc:postgresql://localhost:5432/${POSTGRES_DB:patient_db}
     username: ${POSTGRES_USER:careconnect}
