@@ -14,7 +14,8 @@ public record PatientResponse(
         LocalDate dateOfBirth,
         String gender,
         String bloodGroup,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt
 ) {
 
     public static PatientResponse from(Patient p) {
@@ -27,7 +28,8 @@ public record PatientResponse(
                 p.getDateOfBirth(),
                 p.getGender(),
                 p.getBloodGroup(),
-                p.getCreatedAt()
+                p.getCreatedAt(),
+                p.getUpdatedAt()
         );
     }
 }

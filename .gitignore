@@ -33,3 +33,7 @@ build/
 .vscode/
 .env
 .idea/
+
+### Logs ###
+logs/
+*.log

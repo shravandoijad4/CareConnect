@@ -1,0 +1,71 @@
+package com.careconnect.patient_service.audit;
+
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.careconnect.patient_service.logging.RequestContext;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Writes and reads the audit trail.
+ *
+ * Who did it, the request id and the IP address are taken from RequestContext,
+ * which RequestLoggingFilter filled in at the start of the request.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuditService {
+
+    private final AuditLogRepository auditLogRepository;
+    private final JsonMapper jsonMapper;
+
+    /**
+     * Saves one audit entry. Called from inside the business transaction, so if
+     * the business change is rolled back, the audit entry is rolled back too
+     * (and vice versa): we never record something that did not happen.
+     */
+    @Transactional
+    public void record(AuditAction action, String entityType, Long entityId, Map<String, ?> details) {
+        AuditLog entry = AuditLog.builder()
+                .action(action)
+                .entityType(entityType)
+                .entityId(entityId)
+                .performedBy(RequestContext.userId())
+                .requestId(RequestContext.requestId())
+                .ipAddress(RequestContext.clientIp())
+                .details(details == null || details.isEmpty() ? null : jsonMapper.writeValueAsString(details))
+                .build();
+        auditLogRepository.save(entry);
+
+        // Only ids go to the log file - never patient data (names, emails, ...).
+        log.info("AUDIT {} {} id={}", action, entityType, entityId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AuditLogResponse> find(String entityType, Long entityId) {
+        List<AuditLog> rows = (entityType != null && entityId != null)
+                ? auditLogRepository.findByEntityTypeAndEntityIdOrderByCreatedAtDesc(entityType, entityId)
+                : auditLogRepository.findTop100ByOrderByCreatedAtDesc();
+        return rows.stream().map(this::toResponse).toList();
+    }
+
+    private AuditLogResponse toResponse(AuditLog a) {
+        return new AuditLogResponse(
+                a.getId(),
+                a.getAction(),
+                a.getEntityType(),
+                a.getEntityId(),
+                a.getPerformedBy(),
+                a.getRequestId(),
+                a.getIpAddress(),
+                a.getDetails() == null ? null : jsonMapper.readTree(a.getDetails()),
+                a.getCreatedAt());
+    }
+}

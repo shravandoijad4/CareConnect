@@ -14,8 +14,23 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    show-sql: false                 # SQL is logged via org.hibernate.SQL below instead
     open-in-view: false
+
+logging:
+  level:
+    root: INFO
+    com.careconnect: DEBUG          # our own code: show more detail
+    org.hibernate.SQL: DEBUG        # show SQL queries (with requestId, unlike show-sql)
+  pattern:
+    # Adds [requestId] [userId] to every log line, right after the level (INFO/WARN/...)
+    level: "%5p [%X{requestId:-}] [%X{userId:-}]"
+  file:
+    name: logs/patient-service.log  # also write logs to this file (not committed to git)
+  logback:
+    rollingpolicy:
+      max-file-size: 10MB           # start a new file after 10MB
+      max-history: 14               # keep 14 days of old files
 
 management:
   endpoints:

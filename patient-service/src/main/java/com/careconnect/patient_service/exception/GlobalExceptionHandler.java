@@ -5,27 +5,42 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+import com.careconnect.patient_service.logging.RequestContext;
+
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Catches exceptions thrown by any controller and turns them into clean JSON
- * error responses with the correct HTTP status code (instead of a generic 500).
+ * error responses with the correct HTTP status code.
+ *
+ * Log levels used:
+ *   WARN  - the client did something wrong (4xx). Worth noticing, not a bug.
+ *   ERROR - our code crashed (5xx). Logged with the full stack trace so it can be fixed.
  */
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     // 404: the patient id doesn't exist
     @ExceptionHandler(PatientNotFoundException.class)
     public ResponseEntity<ApiError> handleNotFound(PatientNotFoundException ex) {
+        log.warn("Not found: {}", ex.getMessage());
         return build(HttpStatus.NOT_FOUND, ex.getMessage(), null);
     }
 
     // 409: the email is already taken
     @ExceptionHandler(DuplicateEmailException.class)
     public ResponseEntity<ApiError> handleDuplicateEmail(DuplicateEmailException ex) {
+        log.warn("Rejected duplicate email on patient registration"); // don't put the email in logs
         return build(HttpStatus.CONFLICT, ex.getMessage(), null);
     }
 
@@ -35,15 +50,47 @@ public class GlobalExceptionHandler {
         Map<String, String> fieldErrors = new LinkedHashMap<>();
         ex.getBindingResult().getFieldErrors()
                 .forEach(fe -> fieldErrors.putIfAbsent(fe.getField(), fe.getDefaultMessage()));
+        log.warn("Validation failed for fields {}", fieldErrors.keySet());
         return build(HttpStatus.BAD_REQUEST, "Validation failed", fieldErrors);
     }
 
-    private ResponseEntity<ApiError> build(HttpStatus status, String message, Map<String, String> fieldErrors) {
+    // 400: the body isn't valid JSON, or a value has the wrong type (e.g. a bad date)
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleUnreadable(HttpMessageNotReadableException ex) {
+        log.warn("Unreadable request body: {}", ex.getMostSpecificCause().getClass().getSimpleName());
+        return build(HttpStatus.BAD_REQUEST, "Malformed JSON request", null);
+    }
+
+    // 400: a URL value has the wrong type, e.g. /api/patients/abc
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiError> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        log.warn("Invalid value for parameter '{}'", ex.getName());
+        return build(HttpStatus.BAD_REQUEST, "Invalid value for '" + ex.getName() + "'", null);
+    }
+
+    // Anything else
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiError> handleOther(Exception ex) {
+        // Spring's own web errors (unknown URL, wrong HTTP method, ...) already know their status.
+        if (ex instanceof ErrorResponse er) {
+            HttpStatusCode status = er.getStatusCode();
+            log.warn("{}: {}", status.value(), ex.getMessage());
+            return build(status, ex.getMessage(), null);
+        }
+        // A real bug: log the full stack trace, but don't leak internals to the client.
+        log.error("Unexpected error", ex);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR,
+                "Something went wrong. Quote requestId when reporting this.", null);
+    }
+
+    private ResponseEntity<ApiError> build(HttpStatusCode status, String message, Map<String, String> fieldErrors) {
+        HttpStatus resolved = HttpStatus.resolve(status.value());
         ApiError body = new ApiError(
                 status.value(),
-                status.getReasonPhrase(),
+                resolved != null ? resolved.getReasonPhrase() : "Error",
                 message,
                 fieldErrors,
+                RequestContext.requestId(),
                 LocalDateTime.now());
         return ResponseEntity.status(status).body(body);
     }
