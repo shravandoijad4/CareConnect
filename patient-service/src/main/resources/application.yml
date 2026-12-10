@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: patient-service
+  config:
+    # Load secrets from the .env file so the app starts the same from the IDE, mvnw or a terminal.
+    # Tries patient-service/.env, then the repo root .env. "optional:" = no error if a file is missing
+    # (real environment variables still work, e.g. in production). Never commit .env.
+    import: optional:file:./.env[.properties],optional:file:../.env[.properties]
   docker:
     compose:
       enabled: false
@@ -16,6 +21,15 @@ spring:
       ddl-auto: validate
     show-sql: false                 # SQL is logged via org.hibernate.SQL below instead
     open-in-view: false
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}          # no default on purpose: the app refuses to start without it
+    expiration-minutes: 60
+  admin:                           # first admin, created only when the users table is empty
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+    name: ${ADMIN_NAME:Administrator}
 
 logging:
   level:

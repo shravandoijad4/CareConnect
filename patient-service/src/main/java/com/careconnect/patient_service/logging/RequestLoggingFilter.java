@@ -20,7 +20,7 @@ import lombok.extern.slf4j.Slf4j;
  * Runs before every HTTP request reaches a controller.
  *
  * 1. Gives the request an id (or reuses the caller's X-Request-Id header).
- * 2. Remembers who is calling (X-User-Id header, until real login is added).
+ * 2. Starts as "anonymous"; JwtAuthFilter replaces it with the verified user after login.
  * 3. After the request finishes, logs one line: method, path, status, duration.
  *
  * The request id is also sent back in the X-Request-Id response header, so a
@@ -33,13 +33,11 @@ import lombok.extern.slf4j.Slf4j;
 public class RequestLoggingFilter extends OncePerRequestFilter {
 
     public static final String REQUEST_ID_HEADER = "X-Request-Id";
-    public static final String USER_ID_HEADER = "X-User-Id";
     private static final String ANONYMOUS = "anonymous";
 
     // Header values end up in logs, so only accept safe characters.
     // This blocks "log injection" (e.g. someone sending fake log lines via newlines).
     private static final Pattern SAFE_REQUEST_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
-    private static final Pattern SAFE_USER_ID = Pattern.compile("[A-Za-z0-9._@-]{1,100}");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -47,10 +45,10 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         String requestId = safeOr(request.getHeader(REQUEST_ID_HEADER), SAFE_REQUEST_ID,
                 UUID.randomUUID().toString());
-        String userId = safeOr(request.getHeader(USER_ID_HEADER), SAFE_USER_ID, ANONYMOUS);
 
         MDC.put(RequestContext.REQUEST_ID, requestId);
-        MDC.put(RequestContext.USER_ID, userId);
+        // Never trust a client-supplied user header: anyone could claim to be anyone.
+        MDC.put(RequestContext.USER_ID, ANONYMOUS);
         MDC.put(RequestContext.CLIENT_IP, request.getRemoteAddr());
         response.setHeader(REQUEST_ID_HEADER, requestId);
 

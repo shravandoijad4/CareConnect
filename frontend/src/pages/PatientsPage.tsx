@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPatient, deletePatient, listPatients, updatePatient, type Patient, type PatientRequest } from '../api/patients';
+import { useAuth } from '../auth/AuthContext';
 import Modal from '../components/Modal';
 import PatientForm from '../components/PatientForm';
 
 export default function PatientsPage() {
+  const { isAdmin } = useAuth();
   const [patients, setPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -112,15 +114,17 @@ export default function PatientsPage() {
                     <button className="btn" onClick={() => setEditing(p)}>
                       Edit
                     </button>
-                    <button
-                      className="btn danger"
-                      onClick={() => {
-                        setDeleteError(null);
-                        setDeleting(p);
-                      }}
-                    >
-                      Delete
-                    </button>
+                    {isAdmin && (
+                      <button
+                        className="btn danger"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleting(p);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

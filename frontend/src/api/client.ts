@@ -22,16 +22,36 @@ export class ApiError extends Error {
   }
 }
 
+/** Fired when the server rejects our token, so the app can drop the session and show the login page. */
+export const UNAUTHORIZED_EVENT = 'careconnect:unauthorized';
+
+function storedToken(): string | null {
+  try {
+    const raw = localStorage.getItem('careconnect.session');
+    return raw ? ((JSON.parse(raw) as { token?: string }).token ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
+  const token = storedToken();
   try {
     res = await fetch(BASE_URL + path, {
       ...init,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...init?.headers },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
     });
   } catch {
     throw new ApiError(0, `Cannot reach the server at ${BASE_URL}. Is it running?`);
   }
+  // A 401 on a call that carried a token means it expired or was revoked. (A failed login sends no token.)
+  if (res.status === 401 && token) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   if (!res.ok) {
     let body: Partial<ApiErrorBody> = {};
     try {

@@ -1,0 +1,68 @@
+package com.careconnect.patient_service.config;
+
+import java.io.IOException;
+import java.time.LocalDateTime;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+import com.careconnect.patient_service.auth.JwtAuthFilter;
+import com.careconnect.patient_service.auth.JwtService;
+import com.careconnect.patient_service.auth.UserRepository;
+import com.careconnect.patient_service.exception.ApiError;
+import com.careconnect.patient_service.logging.RequestContext;
+
+import jakarta.servlet.http.HttpServletResponse;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Who may call what. Every request passes through this filter chain before reaching a controller. */
+@Configuration
+public class SecurityConfig {
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                            JwtService jwtService,
+                                            UserRepository userRepository,
+                                            JsonMapper jsonMapper) throws Exception {
+        http
+                // CSRF protects cookie-based sessions. We use a bearer token in a header, not cookies, so it doesn't apply.
+                .csrf(AbstractHttpConfigurer::disable)
+                .cors(Customizer.withDefaults()) // uses CorsConfig
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll() // browser CORS preflight
+                        .requestMatchers("/api/auth/login").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/patients/**").hasRole("ADMIN")
+                        .requestMatchers("/api/audit-logs/**").hasRole("ADMIN")
+                        .requestMatchers("/api/users/**").hasRole("ADMIN")
+                        .anyRequest().authenticated())
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint((req, res, ex) ->
+                                writeError(res, jsonMapper, HttpStatus.UNAUTHORIZED, "Authentication required"))
+                        .accessDeniedHandler((req, res, ex) ->
+                                writeError(res, jsonMapper, HttpStatus.FORBIDDEN, "You do not have permission to do this")))
+                .addFilterBefore(new JwtAuthFilter(jwtService, userRepository),
+                        UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+
+    /** Same JSON shape as every other error (see ApiError), so the frontend handles all errors one way. */
+    private static void writeError(HttpServletResponse res, JsonMapper mapper, HttpStatus status, String message)
+            throws IOException {
+        res.setStatus(status.value());
+        res.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        mapper.writeValue(res.getOutputStream(),
+                new ApiError(status.value(), status.getReasonPhrase(), message, null,
+                        RequestContext.requestId(), LocalDateTime.now()));
+    }
+}

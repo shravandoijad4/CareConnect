@@ -44,6 +44,20 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.CONFLICT, ex.getMessage(), null);
     }
 
+    // 409: a staff account with this email already exists
+    @ExceptionHandler(DuplicateUserEmailException.class)
+    public ResponseEntity<ApiError> handleDuplicateUserEmail(DuplicateUserEmailException ex) {
+        log.warn("Rejected duplicate email on user creation"); // don't put the email in logs
+        return build(HttpStatus.CONFLICT, ex.getMessage(), null);
+    }
+
+    // 401: wrong email or password at login
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<ApiError> handleInvalidCredentials(InvalidCredentialsException ex) {
+        log.warn("Failed login attempt"); // never log the email or password that was tried
+        return build(HttpStatus.UNAUTHORIZED, ex.getMessage(), null);
+    }
+
     // 400: the request body broke a rule in PatientRequest (@NotBlank, @Email, ...)
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException ex) {
