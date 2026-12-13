@@ -51,6 +51,20 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.CONFLICT, ex.getMessage(), null);
     }
 
+    // 404: the doctor does not exist
+    @ExceptionHandler(DoctorNotFoundException.class)
+    public ResponseEntity<ApiError> handleDoctorNotFound(DoctorNotFoundException ex) {
+        log.warn("Not found: {}", ex.getMessage());
+        return build(HttpStatus.NOT_FOUND, ex.getMessage(), null);
+    }
+
+    // 409: the license number belongs to another doctor
+    @ExceptionHandler(DuplicateLicenseException.class)
+    public ResponseEntity<ApiError> handleDuplicateLicense(DuplicateLicenseException ex) {
+        log.warn("Rejected duplicate license number"); // don't put the license in logs
+        return build(HttpStatus.CONFLICT, ex.getMessage(), null);
+    }
+
     // 401: wrong email or password at login
     @ExceptionHandler(InvalidCredentialsException.class)
     public ResponseEntity<ApiError> handleInvalidCredentials(InvalidCredentialsException ex) {

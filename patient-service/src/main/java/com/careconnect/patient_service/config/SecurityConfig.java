@@ -45,6 +45,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/patients/**").hasRole("ADMIN")
                         .requestMatchers("/api/audit-logs/**").hasRole("ADMIN")
                         .requestMatchers("/api/users/**").hasRole("ADMIN")
+                        // doctors: any logged-in staff may read (and /me), only ADMIN may change
+                        .requestMatchers(HttpMethod.GET, "/api/doctors/**").authenticated()
+                        .requestMatchers("/api/doctors/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) ->
