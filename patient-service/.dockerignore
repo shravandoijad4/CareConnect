@@ -1,0 +1,33 @@
+# Everything listed here is excluded from the "build context" - the set of files Docker
+# uploads to the build daemon before running the Dockerfile.
+#
+# Two reasons this file matters:
+#   1. Speed. A smaller context uploads faster and keeps the layer cache stable.
+#   2. SAFETY. Anything in the context can be copied into an image by accident. Secrets
+#      must never be in the context at all.
+
+# Build output: rebuilt inside the image anyway, and a local target/ compiled by a different
+# JDK can poison the build.
+target/
+
+# Secrets. Never, ever in a build context.
+.env
+.env.*
+!.env.example
+
+# Local runtime noise
+logs/
+*.log
+
+# IDE and VCS
+.idea/
+*.iml
+.vscode/
+.git/
+.gitignore
+
+# Docs and container files: not needed to compile the app
+README.md
+HELP.md
+Dockerfile
+.dockerignore

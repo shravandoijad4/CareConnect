@@ -12,17 +12,31 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
   - `config/` — `SecurityConfig` (who may call what), CORS, password encoder
   - `exception/` — domain exceptions plus `GlobalExceptionHandler` (one `ApiError` JSON shape)
   - `logging/` — request id and user id in every log line
-  - `src/main/resources/db/migration/` — Flyway migrations V1..V5
+  - `src/main/resources/db/migration/` — Flyway migrations V1..V6
+  - `Dockerfile`, `.dockerignore` — two-stage image: JDK+Maven builds, JRE runs the jar as a non-root user
 - `frontend/` — React 18 + TypeScript + Vite, port 5173 (`src/api`, `src/auth`, `src/pages`, `src/components`)
-- `docker-compose.yml` — Postgres only (container `patient-db`)
+  - `Dockerfile`, `nginx.conf`, `.dockerignore` — two-stage image: Node builds static files, nginx serves them (no Node at runtime)
+- `docker-compose.yml` — all three services: `patient-db` (Postgres 16), `patient-service`, `frontend`, on a private `careconnect` network with healthchecks
 - `scripts/db.ps1` — run psql inside the Postgres container (`-c "SQL"` for one query)
+- `docs/production-notes.md` — plain-English notes on the production-readiness work, and the list of known problems still to fix
 
 ## Commands
 
-- Database: `docker compose up -d`
-- Backend: `cd patient-service && ./mvnw spring-boot:run`; compile check: `./mvnw -q -DskipTests compile`; tests: `./mvnw test`
+Two ways to run it.
+
+**Everything in Docker** (closest to production):
+- `docker compose up --build` - database, API and frontend. Frontend http://localhost:5173, API http://localhost:8081.
+- `docker compose down` stops it; `docker compose down -v` also DELETES the database volume.
+- `docker compose logs -f patient-service` follows one service.
+- Rebuild after changing `VITE_API_BASE_URL`: `docker compose build frontend` (Vite bakes it in at build time).
+
+**Database in Docker, app on the host** (faster inner loop):
+- Database only: `docker compose up -d patient-db`
+- Backend: `cd patient-service && ./mvnw spring-boot:run`; compile check: `./mvnw -q -DskipTests compile`; tests: `./mvnw test` (needs Docker for Testcontainers)
 - Frontend: `cd frontend && npm install && npm run dev`; type check and build: `npm run build`
-- Config comes from a root `.env` (copy `.env.example`): `POSTGRES_*`, `JWT_SECRET` (32+ chars, no default, app will not start without it), `ADMIN_EMAIL`/`ADMIN_PASSWORD`. Never commit `.env`.
+
+Config comes from a root `.env` (copy `.env.example`): `POSTGRES_*`, `JWT_SECRET` (32+ chars, no default, app will not start without it), `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `VITE_API_BASE_URL`. Never commit `.env`.
+Leave `POSTGRES_HOST` unset for host runs (defaults to `localhost`); Compose sets it to the `patient-db` service name for the containerised app.
 
 ## Conventions and rules
 

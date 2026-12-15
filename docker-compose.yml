@@ -1,4 +1,18 @@
+# The whole CareConnect system in one file.
+#
+#   docker compose up --build       start everything (first run builds the images)
+#   docker compose up -d patient-db start ONLY the database, for local ./mvnw spring-boot:run
+#   docker compose logs -f patient-service   follow one service's logs
+#   docker compose down             stop everything (data survives in the volume)
+#   docker compose down -v          stop everything AND DELETE the database volume
+#
+# Values come from the root .env file (copy .env.example). Compose reads it automatically.
+
 services:
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL
+  # ---------------------------------------------------------------------------
   patient-db:
     image: postgres:16
     container_name: patient-db
@@ -7,9 +21,82 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
+      # Published so IDE database tools and scripts/db.ps1 can reach it during development.
+      # In production this line would be REMOVED: a database should only be reachable from
+      # the application network, never from the public internet.
       - "5432:5432"
     volumes:
       - patient-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Without this, "depends_on" only waits for the container to START. Postgres needs a
+      # few more seconds before it accepts connections, so the app would try to connect too
+      # early and crash - intermittently, which is the worst kind of bug.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s        # check every 5 seconds
+      timeout: 5s         # a check that hangs this long counts as failed
+      retries: 10         # unhealthy only after 10 consecutive failures (~50s grace)
+    restart: unless-stopped
+    networks: [careconnect]
 
+  # ---------------------------------------------------------------------------
+  # Spring Boot API
+  # ---------------------------------------------------------------------------
+  patient-service:
+    build:
+      context: ./patient-service     # the folder sent to Docker as the build context
+      dockerfile: Dockerfile
+    container_name: patient-service
+    depends_on:
+      patient-db:
+        condition: service_healthy   # wait for the healthcheck above to PASS, not just start
+    env_file:
+      - .env                         # JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD, POSTGRES_*
+    environment:
+      # Overrides the .env value. "patient-db" is the SERVICE NAME above: Docker's internal
+      # DNS resolves it to that container's IP. Inside a container, "localhost" would mean
+      # this container itself.
+      POSTGRES_HOST: patient-db
+      POSTGRES_PORT: 5432
+    ports:
+      - "8081:8081"                  # host:container
+    healthcheck:
+      # Spring Boot Actuator already exposes /actuator/health and SecurityConfig permits it.
+      # Alpine images have wget, not curl. --spider = check only, download nothing.
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8081/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s              # grace while the JVM boots; failures here are not counted
+    restart: unless-stopped
+    networks: [careconnect]
+
+  # ---------------------------------------------------------------------------
+  # React frontend, built to static files and served by nginx
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # BUILD-time, not run-time. Vite freezes this string into the JS bundle, so it
+        # cannot be changed by an environment variable after the image is built.
+        # It is the URL the BROWSER calls, so it must be reachable from your machine -
+        # "patient-service" would only work from inside the Docker network.
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8081}
+    container_name: careconnect-frontend
+    depends_on:
+      - patient-service              # ordering only; the browser, not nginx, calls the API
+    ports:
+      - "5173:80"                    # same port you already use, nginx listens on 80 inside
+    restart: unless-stopped
+    networks: [careconnect]
+
+# A private network for these containers. They find each other by service name on it.
+networks:
+  careconnect:
+    driver: bridge
+
+# A named volume: the database files live here, OUTSIDE the container, so "docker compose
+# down" and image rebuilds do not erase your data. Only "down -v" deletes it.
 volumes:
   patient-db-data:

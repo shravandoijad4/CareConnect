@@ -13,7 +13,13 @@ spring:
     compose:
       enabled: false
   datasource:
-    url: jdbc:postgresql://localhost:5432/${POSTGRES_DB:patient_db}
+    # Host and port are variables so ONE jar works in every environment:
+    #   your machine     -> nothing set, falls back to localhost:5432
+    #   docker compose   -> POSTGRES_HOST=patient-db (the compose service name)
+    #   cloud host       -> POSTGRES_HOST=<managed database hostname>
+    # Inside a container "localhost" means the container itself, so a hardcoded
+    # localhost here can never reach the database container.
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:patient_db}
     username: ${POSTGRES_USER:careconnect}
     password: ${POSTGRES_PASSWORD}
   jpa:

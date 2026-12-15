@@ -1,0 +1,23 @@
+# Excluded from the build context. See patient-service/.dockerignore for why this matters.
+
+# Reinstalled inside the image by "npm ci". A host node_modules may contain binaries
+# compiled for Windows, which would break inside a Linux container.
+node_modules/
+
+# Build output: regenerated inside the image.
+dist/
+
+# Secrets - Vite exposes every VITE_* variable to the browser, so these are extra dangerous.
+.env
+.env.*
+!.env.example
+
+.git/
+.gitignore
+.idea/
+.vscode/
+*.log
+Dockerfile
+.dockerignore
+# NOTE: nginx.conf is deliberately NOT ignored - the Dockerfile COPYs it into the image,
+# and a file excluded from the build context cannot be copied.
