@@ -32,5 +32,8 @@ public record PatientRequest(
         String gender,
 
         @Pattern(regexp = "^(A|B|AB|O)[+-]$", message = "Blood group must look like A+, O-, AB+")
-        String bloodGroup
+        String bloodGroup,
+
+        // Only used when an ADMIN calls: null = unassigned. Ignored for DOCTOR (always their own profile).
+        Long doctorId
 ) {}

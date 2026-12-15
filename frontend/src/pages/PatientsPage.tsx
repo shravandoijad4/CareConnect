@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPatient, deletePatient, listPatients, updatePatient, type Patient, type PatientRequest } from '../api/patients';
+import { claimPatient, createPatient, deletePatient, listPatients, updatePatient, type Patient, type PatientRequest } from '../api/patients';
 import { useAuth } from '../auth/AuthContext';
 import Modal from '../components/Modal';
 import PatientForm from '../components/PatientForm';
@@ -14,6 +14,8 @@ export default function PatientsPage() {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Patient | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [claimingId, setClaimingId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -35,7 +37,7 @@ export default function PatientsPage() {
     const q = search.trim().toLowerCase();
     if (!q) return patients;
     return patients.filter((p) =>
-      [p.firstName, p.lastName, p.email, p.phone ?? '', p.bloodGroup, p.gender].some((v) => v.toLowerCase().includes(q)),
+      [p.firstName, p.lastName, p.email, p.phone ?? '', p.bloodGroup, p.gender, p.doctorName ?? ''].some((v) => v.toLowerCase().includes(q)),
     );
   }, [patients, search]);
 
@@ -59,6 +61,20 @@ export default function PatientsPage() {
     }
   }
 
+  async function claim(p: Patient) {
+    setClaimError(null);
+    setClaimingId(p.id);
+    try {
+      await claimPatient(p.id);
+    } catch (e) {
+      // 409 = another doctor claimed it first; the reload below shows the current state
+      setClaimError(e instanceof Error ? e.message : 'Claim failed');
+    } finally {
+      setClaimingId(null);
+    }
+    await load();
+  }
+
   const closeForm = () => {
     setAdding(false);
     setEditing(null);
@@ -73,6 +89,7 @@ export default function PatientsPage() {
         </button>
       </div>
 
+      {claimError && <div className="banner error">{claimError}</div>}
       {loading && <p className="state">Loading...</p>}
       {error && (
         <div className="banner error">
@@ -96,6 +113,7 @@ export default function PatientsPage() {
                 <th>DOB</th>
                 <th>Gender</th>
                 <th>Blood</th>
+                <th>Doctor</th>
                 <th></th>
               </tr>
             </thead>
@@ -110,10 +128,20 @@ export default function PatientsPage() {
                   <td>{p.dateOfBirth}</td>
                   <td>{p.gender}</td>
                   <td>{p.bloodGroup}</td>
+                  <td>
+                    {p.doctorName ? `${p.doctorName}${p.department ? ` (${p.department})` : ''}` : 'Unassigned'}
+                  </td>
                   <td className="row-actions">
-                    <button className="btn" onClick={() => setEditing(p)}>
-                      Edit
-                    </button>
+                    {!isAdmin && p.doctorId === null && (
+                      <button className="btn primary" disabled={claimingId === p.id} onClick={() => void claim(p)}>
+                        Claim
+                      </button>
+                    )}
+                    {(isAdmin || p.doctorId !== null) && (
+                      <button className="btn" onClick={() => setEditing(p)}>
+                        Edit
+                      </button>
+                    )}
                     {isAdmin && (
                       <button
                         className="btn danger"

@@ -13,10 +13,16 @@ export interface PatientRequest {
   dateOfBirth: string;
   gender: Gender;
   bloodGroup: BloodGroup;
+  /** Honoured by the server only for ADMIN. For ADMIN, null/omitted UNASSIGNS the patient. */
+  doctorId?: number | null;
 }
 
-export interface Patient extends PatientRequest {
+/** What the backend returns. Doctor fields are null for unassigned patients. */
+export interface Patient extends Omit<PatientRequest, 'doctorId'> {
   id: number;
+  doctorId: number | null;
+  doctorName: string | null;
+  department: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -27,3 +33,5 @@ export const createPatient = (p: PatientRequest) =>
 export const updatePatient = (id: number, p: PatientRequest) =>
   request<Patient>(`/api/patients/${id}`, { method: 'PUT', body: JSON.stringify(p) });
 export const deletePatient = (id: number) => request<void>(`/api/patients/${id}`, { method: 'DELETE' });
+/** DOCTOR only: assign an unassigned patient to the logged-in doctor. 409 = someone else got there first. */
+export const claimPatient = (id: number) => request<Patient>(`/api/patients/${id}/claim`, { method: 'POST' });

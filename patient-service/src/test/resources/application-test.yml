@@ -1,0 +1,18 @@
+# Extra settings used only when a test runs with @ActiveProfiles("test").
+# It is merged on top of the main application.yml, so only the differences go here.
+spring:
+  config:
+    import: ""            # tests must not depend on a developer's .env file
+  datasource:
+    password: test        # placeholder only: Testcontainers supplies the real connection (@ServiceConnection)
+
+app:
+  jwt:
+    secret: test-only-secret-test-only-secret-1234567890   # 32+ chars; never used outside tests
+  admin:
+    email: ""
+    password: ""
+
+logging:
+  file:
+    name: target/test-patient-service.log   # keep test logs out of logs/

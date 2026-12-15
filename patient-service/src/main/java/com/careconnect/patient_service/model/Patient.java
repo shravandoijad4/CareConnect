@@ -3,6 +3,8 @@ package com.careconnect.patient_service.model;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import com.careconnect.patient_service.doctor.DoctorProfile;
+
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -32,6 +34,11 @@ public class Patient {
     private LocalDate dateOfBirth;
     private String gender;
     private String bloodGroup;
+
+    /** The doctor responsible for this patient; null = unassigned (visible to ADMIN and any DOCTOR, who can claim it). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "doctor_id")
+    private DoctorProfile doctor;
 
     @Column(updatable = false)
     private LocalDateTime createdAt;

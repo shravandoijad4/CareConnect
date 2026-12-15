@@ -1,8 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../api/client';
+import { listDoctors, type Doctor } from '../api/doctors';
+import { useAuth } from '../auth/AuthContext';
 import { BLOOD_GROUPS, GENDERS, type Patient, type PatientRequest } from '../api/patients';
 
-type Fields = Record<keyof PatientRequest, string>;
+type Fields = Record<Exclude<keyof PatientRequest, 'doctorId'>, string>;
 
 function validate(f: Fields): Record<string, string> {
   const e: Record<string, string> = {};
@@ -36,9 +38,22 @@ export default function PatientForm({ patient, onSubmit, onCancel }: Props) {
     gender: patient?.gender ?? '',
     bloodGroup: patient?.bloodGroup ?? '',
   });
+  // Doctor is held as a string because <select> values are strings; '' means Unassigned.
+  // Prefilled from the patient so an admin editing other fields does not unassign them.
+  const { isAdmin } = useAuth();
+  const [doctorId, setDoctorId] = useState<string>(patient?.doctorId != null ? String(patient.doctorId) : '');
+  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [doctorsError, setDoctorsError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    listDoctors()
+      .then(setDoctors)
+      .catch((e) => setDoctorsError(e instanceof Error ? e.message : 'Failed to load doctors'));
+  }, [isAdmin]);
 
   const set = (k: keyof Fields) => (ev: { target: { value: string } }) => setF({ ...f, [k]: ev.target.value });
 
@@ -56,6 +71,8 @@ export default function PatientForm({ patient, onSubmit, onCancel }: Props) {
         lastName: f.lastName.trim(),
         email: f.email.trim(),
         phone: f.phone || undefined,
+        // Admin always sends the selected value (null = unassign); doctors send nothing.
+        ...(isAdmin ? { doctorId: doctorId ? Number(doctorId) : null } : {}),
       } as PatientRequest);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -103,6 +120,27 @@ export default function PatientForm({ patient, onSubmit, onCancel }: Props) {
               <option key={g}>{g}</option>
             ))}
           </select>,
+        )}
+        {isAdmin && (
+          <label className="field">
+            <span>Doctor</span>
+            <select value={doctorId} onChange={(ev) => setDoctorId(ev.target.value)}>
+              <option value="">Unassigned</option>
+              {/* Keep the current doctor selectable even if the list failed to load or they are disabled. */}
+              {patient?.doctorId != null && !doctors.some((d) => d.id === patient.doctorId) && (
+                <option value={patient.doctorId}>{patient.doctorName ?? `Doctor #${patient.doctorId}`}</option>
+              )}
+              {doctors
+                .filter((d) => d.enabled || String(d.id) === doctorId)
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullName}
+                    {d.department ? ` - ${d.department}` : ''}
+                  </option>
+                ))}
+            </select>
+            {doctorsError && <small className="err">{doctorsError}</small>}
+          </label>
         )}
       </div>
       <div className="actions">

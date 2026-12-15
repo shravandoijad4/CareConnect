@@ -15,7 +15,10 @@ public record PatientResponse(
         String gender,
         String bloodGroup,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        Long doctorId,
+        String doctorName,
+        String department
 ) {
 
     public static PatientResponse from(Patient p) {
@@ -29,7 +32,10 @@ public record PatientResponse(
                 p.getGender(),
                 p.getBloodGroup(),
                 p.getCreatedAt(),
-                p.getUpdatedAt()
+                p.getUpdatedAt(),
+                p.getDoctor() == null ? null : p.getDoctor().getId(),
+                p.getDoctor() == null ? null : p.getDoctor().getUser().getFullName(),
+                p.getDoctor() == null ? null : p.getDoctor().getDepartment()
         );
     }
 }

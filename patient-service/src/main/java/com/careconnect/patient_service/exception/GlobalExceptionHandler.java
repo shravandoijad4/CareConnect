@@ -58,6 +58,20 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.NOT_FOUND, ex.getMessage(), null);
     }
 
+    // 409: a DOCTOR account has no doctor profile to own patients
+    @ExceptionHandler(DoctorProfileMissingException.class)
+    public ResponseEntity<ApiError> handleDoctorProfileMissing(DoctorProfileMissingException ex) {
+        log.warn("Doctor account without profile tried to create a patient");
+        return build(HttpStatus.CONFLICT, ex.getMessage(), null);
+    }
+
+    // 409: the patient is already assigned to a doctor (claim lost the race, or not claimable)
+    @ExceptionHandler(PatientAlreadyAssignedException.class)
+    public ResponseEntity<ApiError> handleAlreadyAssigned(PatientAlreadyAssignedException ex) {
+        log.warn("Patient claim rejected: already assigned");
+        return build(HttpStatus.CONFLICT, ex.getMessage(), null);
+    }
+
     // 409: the license number belongs to another doctor
     @ExceptionHandler(DuplicateLicenseException.class)
     public ResponseEntity<ApiError> handleDuplicateLicense(DuplicateLicenseException ex) {
