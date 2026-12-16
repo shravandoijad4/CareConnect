@@ -6,6 +6,8 @@ import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.careconnect.patient_service.auth.User;
+import com.careconnect.patient_service.auth.UserRepository;
 import com.careconnect.patient_service.logging.RequestContext;
 
 import lombok.RequiredArgsConstructor;
@@ -17,6 +19,10 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * Who did it, the request id and the IP address are taken from RequestContext,
  * which RequestLoggingFilter filled in at the start of the request.
+ *
+ * RequestContext holds the user's database ID (logs must not contain emails).
+ * The audit trail is the one place that is MEANT to name the person, so this
+ * class turns that id back into an email before saving the row.
  */
 @Slf4j
 @Service
@@ -24,6 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class AuditService {
 
     private final AuditLogRepository auditLogRepository;
+    private final UserRepository userRepository;
     private final JsonMapper jsonMapper;
 
     /**
@@ -37,7 +44,7 @@ public class AuditService {
                 .action(action)
                 .entityType(entityType)
                 .entityId(entityId)
-                .performedBy(RequestContext.userId())
+                .performedBy(performedBy())
                 .requestId(RequestContext.requestId())
                 .ipAddress(RequestContext.clientIp())
                 .details(details == null || details.isEmpty() ? null : jsonMapper.writeValueAsString(details))
@@ -46,6 +53,25 @@ public class AuditService {
 
         // Only ids go to the log file - never patient data (names, emails, ...).
         log.info("AUDIT {} {} id={}", action, entityType, entityId);
+    }
+
+    /**
+     * Who to name on the audit row.
+     *
+     * RequestContext.userId() is the logged-in user's database id ("42"), or the words
+     * "anonymous" / "system" when no one is logged in. For a real id we look the account
+     * up once (by primary key, so it is cheap) and store the email, because a human
+     * reading the audit screen needs a name, not a number.
+     */
+    private String performedBy() {
+        String userId = RequestContext.userId();
+        if (userId == null || userId.isEmpty() || !userId.chars().allMatch(Character::isDigit)) {
+            return userId;  // "anonymous" or "system": there is no account to look up
+        }
+        return userRepository.findById(Long.valueOf(userId))
+                .map(User::getEmail)
+                // Account deleted since? Keep the id so the trail still points at someone.
+                .orElse("user#" + userId);
     }
 
     @Transactional(readOnly = true)

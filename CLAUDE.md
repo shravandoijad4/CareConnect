@@ -35,7 +35,8 @@ Two ways to run it.
 - Backend: `cd patient-service && ./mvnw spring-boot:run`; compile check: `./mvnw -q -DskipTests compile`; tests: `./mvnw test` (needs Docker for Testcontainers)
 - Frontend: `cd frontend && npm install && npm run dev`; type check and build: `npm run build`
 
-Config comes from a root `.env` (copy `.env.example`): `POSTGRES_*`, `JWT_SECRET` (32+ chars, no default, app will not start without it), `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `VITE_API_BASE_URL`. Never commit `.env`.
+Config comes from a root `.env` (copy `.env.example`): `POSTGRES_*`, `JWT_SECRET` (32+ chars, no default, app will not start without it), `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `APP_CORS_ALLOWED_ORIGINS`, `VITE_API_BASE_URL`. Never commit `.env`.
+`SPRING_PROFILES_ACTIVE=prod` loads `application-prod.yml` on top of `application.yml` (INFO logs, no SQL logging, springdoc off); Compose defaults to `prod`, host runs leave it unset for dev defaults.
 Leave `POSTGRES_HOST` unset for host runs (defaults to `localhost`); Compose sets it to the `patient-db` service name for the containerised app.
 
 ## Conventions and rules
@@ -105,6 +106,27 @@ simple language and point-wise form:
 
 Keep bullets short and plain; no jargon without a one-line explanation.
 Give this summary for every change, not only big features.
+
+Every problem statement must come with a concrete example, so the
+developer has something to picture. Not "the endpoint is unbounded"
+but "with 500,000 patients this one call builds 500,000 objects in
+memory and sends a ~200 MB response".
+
+### New technology rule (applies BEFORE adding any new tech)
+
+Before introducing any new library, tool, framework or pattern,
+explain it in this order, then write code:
+
+1. **The problem** - what is broken or missing today, 1-3 bullets,
+   each with a concrete example.
+2. **How this solves it** - the core idea in plain words.
+3. **Where it fits in CareConnect** - the actual files and flow it touches.
+4. **Alternatives** - one line each, and why we did not pick them.
+
+Keep it concise, and filter for what still matters now that AI writes
+the boilerplate: when to reach for it, what it costs, how it fails,
+and how to spot AI-generated config that is wrong. Skip feature tours,
+option tables and syntax the tooling generates anyway.
 
 ### Teaching rules
 

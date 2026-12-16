@@ -32,6 +32,11 @@ app:
   jwt:
     secret: ${JWT_SECRET}          # no default on purpose: the app refuses to start without it
     expiration-minutes: 60
+  cors:
+    # Which websites the browser may call this API from (comma-separated).
+    # Dev default is the Vite dev server; in production set APP_CORS_ALLOWED_ORIGINS
+    # to the real site, e.g. https://careconnect.example.com. Read by CorsConfig.
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173}
   admin:                           # first admin, created only when the users table is empty
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}

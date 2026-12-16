@@ -57,6 +57,14 @@ services:
       # this container itself.
       POSTGRES_HOST: patient-db
       POSTGRES_PORT: 5432
+      # Which "profile" the app starts in. A profile is a named set of extra settings:
+      # with prod, Spring loads application.yml and then merges application-prod.yml on
+      # top (quieter logs, no Swagger). The same jar runs in dev by starting it without
+      # this variable. ":-prod" = use prod unless .env says otherwise.
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      # Which site the browser may call this API from. Must match the URL you open the
+      # frontend at, or the browser blocks every request with a CORS error.
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:5173}
     ports:
       - "8081:8081"                  # host:container
     healthcheck:

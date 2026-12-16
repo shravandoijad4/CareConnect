@@ -50,8 +50,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                                 user.getEmail(), null,
                                 List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())));
                         SecurityContextHolder.getContext().setAuthentication(auth);
-                        // Logs and the audit trail now show the verified user.
-                        MDC.put(RequestContext.USER_ID, user.getEmail());
+                        // Identify the verified user in the logs by DATABASE ID, not email:
+                        // log lines are copied around (files, cloud log viewers, support tickets)
+                        // and must never carry personal data. The id joins straight back to the
+                        // users table when you really need to know who it was.
+                        // AuditService turns this id back into an email for the audit trail,
+                        // which is meant to name the person.
+                        MDC.put(RequestContext.USER_ID, String.valueOf(user.getId()));
                     });
         }
         chain.doFilter(request, response);

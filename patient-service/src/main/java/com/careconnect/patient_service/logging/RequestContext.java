@@ -14,6 +14,12 @@ import org.slf4j.MDC;
 public final class RequestContext {
 
     public static final String REQUEST_ID = "requestId";
+
+    /**
+     * The logged-in user's DATABASE ID as text ("42"), or "anonymous" / "system".
+     * Never the email: this value is printed in every log line and logs must not
+     * carry personal data. AuditService resolves the id back to an email.
+     */
     public static final String USER_ID = "userId";
     public static final String CLIENT_IP = "clientIp";
 

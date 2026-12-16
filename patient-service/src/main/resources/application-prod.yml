@@ -1,0 +1,17 @@
+# Extra settings used only when the app runs with the "prod" profile
+# (SPRING_PROFILES_ACTIVE=prod, which docker-compose.yml sets).
+#
+# Spring loads application.yml FIRST and then merges this file on top, so only the
+# DIFFERENCES belong here. Everything not listed keeps its application.yml value.
+# One jar, two behaviours - nothing is rebuilt to go to production.
+
+logging:
+  level:
+    com.careconnect: INFO     # dev shows DEBUG; in production that is noise, and noise hides real errors
+    org.hibernate.SQL: WARN   # stop printing every SQL statement: it is slow, huge, and query values can be patient data
+
+springdoc:
+  api-docs:
+    enabled: false            # no /v3/api-docs JSON in production
+  swagger-ui:
+    enabled: false            # no /swagger-ui page either - it lists every endpoint to anyone who asks
