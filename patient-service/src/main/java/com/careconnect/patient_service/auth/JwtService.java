@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -38,12 +39,16 @@ public class JwtService {
         this.expiration = Duration.ofMinutes(expirationMinutes);
     }
 
-    /** Builds a signed token holding who the user is (email) and what they may do (role). */
-    public String generateToken(User user) {
+    /** Builds a signed token holding who the user is (email), what they may do (role) and, for a doctor, which profile they are. */
+    public String generateToken(User user, Long doctorId) {
         Date now = new Date();
-        return Jwts.builder()
+        JwtBuilder builder = Jwts.builder()
                 .subject(user.getEmail())
-                .claim("role", user.getRole().name())
+                .claim("role", user.getRole().name());
+        if (doctorId != null) {
+            builder.claim("doctorId", doctorId);
+        }
+        return builder
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + expiration.toMillis()))
                 .signWith(key)

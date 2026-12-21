@@ -4,6 +4,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.careconnect.patient_service.doctor.DoctorProfile;
+import com.careconnect.patient_service.doctor.DoctorProfileRepository;
 import com.careconnect.patient_service.exception.InvalidCredentialsException;
 
 import lombok.extern.slf4j.Slf4j;
@@ -13,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 public class AuthService {
 
     private final UserRepository userRepository;
+    private final DoctorProfileRepository doctorProfileRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
@@ -23,8 +26,12 @@ public class AuthService {
      */
     private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthService(UserRepository userRepository,
+                       DoctorProfileRepository doctorProfileRepository,
+                       PasswordEncoder passwordEncoder,
+                       JwtService jwtService) {
         this.userRepository = userRepository;
+        this.doctorProfileRepository = doctorProfileRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.dummyHash = passwordEncoder.encode("not-a-real-password");
@@ -45,11 +52,20 @@ public class AuthService {
 
         log.info("User id={} logged in", user.getId());
         return new LoginResponse(
-                jwtService.generateToken(user),
+                jwtService.generateToken(user, doctorProfileId(user)),
                 "Bearer",
                 jwtService.expiresInSeconds(),
                 user.getEmail(),
                 user.getFullName(),
                 user.getRole());
+    }
+
+    private Long doctorProfileId(User user) {
+        if (user.getRole() != Role.DOCTOR) {
+            return null;
+        }
+        return doctorProfileRepository.findByUserId(user.getId())
+                .map(DoctorProfile::getId)
+                .orElse(null);
     }
 }
