@@ -30,6 +30,8 @@ COPY . .
 # with a runtime environment variable - so it has to arrive as a build argument.
 ARG VITE_API_BASE_URL=http://localhost:8081
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ARG VITE_APPOINTMENTS_API_BASE_URL=http://localhost:8082
+ENV VITE_APPOINTMENTS_API_BASE_URL=$VITE_APPOINTMENTS_API_BASE_URL
 
 # Runs "tsc -b && vite build" -> outputs static files into /build/dist
 RUN npm run build

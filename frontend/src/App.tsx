@@ -2,12 +2,13 @@ import { useState } from 'react';
 import PatientsPage from './pages/PatientsPage';
 import AuditPage from './pages/AuditPage';
 import DoctorsPage from './pages/DoctorsPage';
+import AppointmentsPage from './pages/AppointmentsPage';
 import LoginPage from './pages/LoginPage';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 
 function Shell() {
   const { session, isAdmin, logout } = useAuth();
-  const [page, setPage] = useState<'patients' | 'doctors' | 'audit'>('patients');
+  const [page, setPage] = useState<'patients' | 'doctors' | 'appointments' | 'audit'>('patients');
 
   if (!session) return <LoginPage />;
 
@@ -23,6 +24,9 @@ function Shell() {
           </button>
           <button className={current === 'doctors' ? 'active' : ''} onClick={() => setPage('doctors')}>
             Doctors
+          </button>
+          <button className={current === 'appointments' ? 'active' : ''} onClick={() => setPage('appointments')}>
+            Appointments
           </button>
           {isAdmin && (
             <button className={current === 'audit' ? 'active' : ''} onClick={() => setPage('audit')}>
@@ -42,6 +46,7 @@ function Shell() {
       <main>
         {current === 'patients' && <PatientsPage />}
         {current === 'doctors' && <DoctorsPage />}
+        {current === 'appointments' && <AppointmentsPage />}
         {current === 'audit' && <AuditPage />}
       </main>
     </>

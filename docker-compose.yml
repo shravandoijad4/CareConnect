@@ -99,7 +99,7 @@ services:
       APPOINTMENT_DB_USER: ${APPOINTMENT_POSTGRES_USER}
       APPOINTMENT_DB_PASSWORD: ${APPOINTMENT_POSTGRES_PASSWORD}
       SERVER_PORT: 8082
-      SPRING_PROFILES_ACTIVE: prod
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:5173}
 
 
     ports:
@@ -159,6 +159,7 @@ services:
         # It is the URL the BROWSER calls, so it must be reachable from your machine -
         # "patient-service" would only work from inside the Docker network.
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8081}
+        VITE_APPOINTMENTS_API_BASE_URL: ${VITE_APPOINTMENTS_API_BASE_URL:-http://localhost:8082}
     container_name: careconnect-frontend
     depends_on:
       - patient-service              # ordering only; the browser, not nginx, calls the API

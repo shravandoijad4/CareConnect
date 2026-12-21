@@ -1,6 +1,9 @@
 export const BASE_URL: string =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:8081';
 
+export const APPOINTMENTS_BASE_URL: string =
+  (import.meta.env.VITE_APPOINTMENTS_API_BASE_URL as string | undefined) ?? 'http://localhost:8082';
+
 export interface ApiErrorBody {
   status: number;
   error: string;
@@ -34,11 +37,11 @@ function storedToken(): string | null {
   }
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit, baseUrl: string = BASE_URL): Promise<T> {
   let res: Response;
   const token = storedToken();
   try {
-    res = await fetch(BASE_URL + path, {
+    res = await fetch(baseUrl + path, {
       ...init,
       headers: {
         'Content-Type': 'application/json',
@@ -48,7 +51,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       },
     });
   } catch {
-    throw new ApiError(0, `Cannot reach the server at ${BASE_URL}. Is it running?`);
+    throw new ApiError(0, `Cannot reach the server at ${baseUrl}. Is it running?`);
   }
   // A 401 on a call that carried a token means it expired or was revoked. (A failed login sends no token.)
   if (res.status === 401 && token) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
