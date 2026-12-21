@@ -36,6 +36,8 @@ public class AppointmentService {
         Appointment appointment = new Appointment();
         appointment.setPatientId(request.getPatientId());
         appointment.setDoctorId(request.getDoctorId());
+        appointment.setPatientName(request.getPatientName());
+        appointment.setDoctorName(request.getDoctorName());
         appointment.setAppointmentDateTime(request.getAppointmentDateTime());
         appointment.setStatus(AppointmentStatus.SCHEDULED);
 
@@ -69,6 +71,8 @@ public class AppointmentService {
         Appointment existing = getEntity(id);
         existing.setPatientId(request.getPatientId());
         existing.setDoctorId(request.getDoctorId());
+        existing.setPatientName(request.getPatientName());
+        existing.setDoctorName(request.getDoctorName());
         existing.setAppointmentDateTime(request.getAppointmentDateTime());
 
         return AppointmentResponse.from(existing);

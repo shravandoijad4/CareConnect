@@ -9,6 +9,8 @@ public record AppointmentResponse(
         Long id,
         Long patientId,
         Long doctorId,
+        String patientName,
+        String doctorName,
         LocalDateTime appointmentDateTime,
         AppointmentStatus status) {
 
@@ -17,6 +19,8 @@ public record AppointmentResponse(
                 appointment.getId(),
                 appointment.getPatientId(),
                 appointment.getDoctorId(),
+                appointment.getPatientName(),
+                appointment.getDoctorName(),
                 appointment.getAppointmentDateTime(),
                 appointment.getStatus());
     }

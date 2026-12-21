@@ -14,9 +14,16 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
   - `logging/` — request id and user id in every log line
   - `src/main/resources/db/migration/` — Flyway migrations V1..V6
   - `Dockerfile`, `.dockerignore` — two-stage image: JDK+Maven builds, JRE runs the jar as a non-root user
+- `appointment-service/` — Spring Boot 4.2, Java 21, Maven wrapper (`./mvnw`), port 8082; appointments between a patient and a doctor
+  - its OWN PostgreSQL database (`appointment_db`, container `appointment-db`, host port 5433) — database-per-service, so no foreign keys to patients or doctors
+  - each appointment stores `patient_name`/`doctor_name` as a snapshot taken at booking time (no join, no call to patient-service; a later rename must not rewrite history)
+  - `src/main/resources/db/migration/` — Flyway migrations V1..
+  - `security/` — `JwtService` (verify only) and `JwtAuthFilter`; `config/SecurityConfig` — verifies the SAME JWTs patient-service issues using the shared `JWT_SECRET`, with no users table and no call to patient-service; identity and role come from the token's `subject` and `role` claims
+  - roles here: any logged-in staff may read and book appointments, only ADMIN may delete; `/actuator/health`, `/actuator/info` and CORS preflight are open
+  - `Dockerfile` exists; no tests yet — a later step
 - `frontend/` — React 18 + TypeScript + Vite, port 5173 (`src/api`, `src/auth`, `src/pages`, `src/components`)
   - `Dockerfile`, `nginx.conf`, `.dockerignore` — two-stage image: Node builds static files, nginx serves them (no Node at runtime)
-- `docker-compose.yml` — all three services: `patient-db` (Postgres 16), `patient-service`, `frontend`, on a private `careconnect` network with healthchecks
+- `docker-compose.yml` — `patient-db` and `appointment-db` (Postgres 16), `patient-service`, `frontend`, on a private `careconnect` network with healthchecks (no `appointment-service` container yet)
 - `scripts/db.ps1` — run psql inside the Postgres container (`-c "SQL"` for one query)
 - `docs/production-notes.md` — plain-English notes on the production-readiness work, and the list of known problems still to fix
 
@@ -38,6 +45,8 @@ Two ways to run it.
 Config comes from a root `.env` (copy `.env.example`): `POSTGRES_*`, `JWT_SECRET` (32+ chars, no default, app will not start without it), `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `APP_CORS_ALLOWED_ORIGINS`, `VITE_API_BASE_URL`. Never commit `.env`.
 `SPRING_PROFILES_ACTIVE=prod` loads `application-prod.yml` on top of `application.yml` (INFO logs, no SQL logging, springdoc off); Compose defaults to `prod`, host runs leave it unset for dev defaults.
 Leave `POSTGRES_HOST` unset for host runs (defaults to `localhost`); Compose sets it to the `patient-db` service name for the containerised app.
+appointment-service uses its own variables so the one shared `.env` stays unambiguous: `APPOINTMENT_POSTGRES_DB`/`_USER`/`_PASSWORD` create the database in the `appointment-db` container, and `APPOINTMENT_DB_HOST`/`APPOINTMENT_DB_PORT`/`APPOINTMENT_DB_NAME`/`APPOINTMENT_DB_USER`/`APPOINTMENT_DB_PASSWORD` are what the service reads (`APPOINTMENT_DB_PASSWORD` has no default, so the app will not start without it). Leave `APPOINTMENT_DB_HOST` unset for host runs; the default port is 5433.
+Run its database only with `docker compose up -d appointment-db`, then `cd appointment-service && ./mvnw spring-boot:run`.
 
 ## Conventions and rules
 
@@ -49,6 +58,7 @@ Leave `POSTGRES_HOST` unset for host runs (defaults to `localhost`); Compose set
 - Never put emails, passwords or license numbers in logs. Audit rows use the authenticated user, never a client-supplied header.
 - All errors return the `ApiError` shape via `GlobalExceptionHandler`; add a handler there for each new domain exception.
 - Request DTOs are records with Bean Validation annotations; responses never include `passwordHash`.
+- No explanatory comments in code. The *why* lives in `CLAUDE.md` and `docs/production-notes.md`, where it is read once instead of maintained in twenty files. Comment only what code cannot say: a non-obvious workaround, a spec or ticket reference, a deliberate deviation.
 
 ## Learning and Engineering Mentor Mode
 

@@ -1,7 +1,8 @@
 # The whole CareConnect system in one file.
 #
 #   docker compose up --build       start everything (first run builds the images)
-#   docker compose up -d patient-db start ONLY the database, for local ./mvnw spring-boot:run
+#   docker compose up -d patient-db start ONLY the patient database, for local ./mvnw spring-boot:run
+#   docker compose up -d appointment-db   same, for appointment-service (host port 5433)
 #   docker compose logs -f patient-service   follow one service's logs
 #   docker compose down             stop everything (data survives in the volume)
 #   docker compose down -v          stop everything AND DELETE the database volume
@@ -11,7 +12,7 @@
 services:
 
   # ---------------------------------------------------------------------------
-  # PostgreSQL
+  # PostgreSQL for patient-service
   # ---------------------------------------------------------------------------
   patient-db:
     image: postgres:16
@@ -39,8 +40,75 @@ services:
     networks: [careconnect]
 
   # ---------------------------------------------------------------------------
+  # PostgreSQL for appointment-service  (database-per-service)
+  # ---------------------------------------------------------------------------
+  # A SECOND Postgres container, not a second database inside patient-db. Each service
+  # owns its own data: appointment-service can be redeployed, migrated or restored
+  # without touching patient data, and neither service can reach into the other's
+  # tables by accident. The cost is that appointments store patient_id / doctor_id as
+  # plain numbers - a foreign key cannot cross a database boundary.
+  appointment-db:
+    image: postgres:16
+    container_name: appointment-db
+    environment:
+      POSTGRES_DB: ${APPOINTMENT_POSTGRES_DB}
+      POSTGRES_USER: ${APPOINTMENT_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${APPOINTMENT_POSTGRES_PASSWORD}
+    ports:
+      # Published so IDE database tools can reach it during development.
+      # 5433 on YOUR machine, 5432 inside the container: patient-db already took host
+      # port 5432, and two containers cannot publish the same host port.
+      # In production this line would be REMOVED, same as patient-db's.
+      - "5433:5432"
+    volumes:
+      - appointment-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Same reason as patient-db: "container started" is not "accepting connections".
+      test: ["CMD-SHELL", "pg_isready -U ${APPOINTMENT_POSTGRES_USER} -d ${APPOINTMENT_POSTGRES_DB}"]
+      interval: 5s        # check every 5 seconds
+      timeout: 5s         # a check that hangs this long counts as failed
+      retries: 10         # unhealthy only after 10 consecutive failures (~50s grace)
+    restart: unless-stopped
+    networks: [careconnect]
+
+  # NOTE: there is deliberately NO appointment-service container yet. That service has no
+  # Dockerfile, so there is nothing for Compose to build; it is a later step. For now run
+  # it on the host with ./mvnw spring-boot:run against appointment-db on localhost:5433.
+
+  # ---------------------------------------------------------------------------
   # Spring Boot API
   # ---------------------------------------------------------------------------
+  appointment-service:
+    build:
+      context: ./appointment-service
+      dockerfile: Dockerfile
+
+    container_name: appointment-service
+
+    depends_on:
+      appointment-db:
+        condition: service_healthy
+
+    env_file:
+      - .env
+
+    environment:
+      APPOINTMENT_DB_HOST: appointment-db
+      APPOINTMENT_DB_PORT: 5432
+      APPOINTMENT_DB_NAME: ${APPOINTMENT_POSTGRES_DB}
+      APPOINTMENT_DB_USER: ${APPOINTMENT_POSTGRES_USER}
+      APPOINTMENT_DB_PASSWORD: ${APPOINTMENT_POSTGRES_PASSWORD}
+      SERVER_PORT: 8082
+      SPRING_PROFILES_ACTIVE: prod
+
+
+    ports:
+      - "8082:8082"
+
+    networks:
+      - careconnect
+
+
   patient-service:
     build:
       context: ./patient-service     # the folder sent to Docker as the build context
@@ -104,7 +172,9 @@ networks:
   careconnect:
     driver: bridge
 
-# A named volume: the database files live here, OUTSIDE the container, so "docker compose
-# down" and image rebuilds do not erase your data. Only "down -v" deletes it.
+# Named volumes: the database files live here, OUTSIDE the containers, so "docker compose
+# down" and image rebuilds do not erase your data. Only "down -v" deletes them.
+# One volume per database, so the two services' data stays separate on disk too.
 volumes:
   patient-db-data:
+  appointment-db-data:

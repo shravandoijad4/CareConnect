@@ -34,6 +34,8 @@ public class AppointmentController {
     }
 
 
+
+
     @GetMapping
     public List<AppointmentResponse> getAllAppointments() {
         return appointmentService.getAllAppointments();

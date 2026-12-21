@@ -35,6 +35,12 @@ public class Appointment {
     @Column(name = "doctor_id", nullable = false)
     private Long doctorId;
 
+    @Column(name = "patient_name", nullable = false, length = 150)
+    private String patientName;
+
+    @Column(name = "doctor_name", nullable = false, length = 150)
+    private String doctorName;
+
     @Column(name = "appointment_date_time", nullable = false)
     private LocalDateTime appointmentDateTime;
 

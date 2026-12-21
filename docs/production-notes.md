@@ -166,11 +166,135 @@ no profile is active and you are running dev settings.
 
 ---
 
+## appointment-service — step 1: a reproducible database ✅
+
+### The idea
+
+**A database nobody can recreate is not part of the project.** `appointment_db` only existed
+because someone typed `CREATE DATABASE` by hand inside the running `patient-db` container. It
+was in nobody's git history. A fresh clone, a new laptop, or one `docker compose down -v` and
+the service simply would not start — and there would be no file to read to find out why.
+
+Now it is `docker compose up -d appointment-db` plus one `.sql` file, from nothing.
+
+### Three things worth remembering
+
+**1. Database-per-service: each service owns its own data.**
+Appointments got their own Postgres **container**, not a second database inside `patient-db`.
+appointment-service can be migrated, restored from backup or redeployed without anyone
+touching patient data, and it is now impossible for one service to quietly read the other's
+tables — the usual way two services become one tangled service.
+
+The price is real and worth saying out loud: **a foreign key cannot cross a database.**
+`appointments.patient_id` is just a number. Nothing at the database level stops a row pointing
+at a patient who does not exist; checking that becomes an API call to patient-service, which is
+a later step. We chose that over the alternative — one shared database — because shared tables
+are the thing that is impossible to undo later.
+
+**2. `ddl-auto: update` is a slow-motion data loss bug.**
+It was set to `update`, which lets Hibernate alter tables to match the Java classes on startup.
+Rename `Appointment.appointmentDateTime` to `startsAt` and Hibernate adds a *new empty column*,
+leaves every existing appointment's date sitting in the old one, and says nothing. The app
+starts fine. You find out weeks later.
+
+It is now `validate`: compare entity to table on startup and **refuse to start** if they
+disagree. Flyway's `V1__create_appointments_table.sql` is the only thing that creates the table,
+and `validate` is what proves the two still agree — the app booting *is* the check.
+
+**3. `DB_HOST` is a dangerous name when there are two databases.**
+There is one `.env` at the repo root, shared by both services. A variable called `DB_HOST` in it
+reads as "the database" when there are now two, and the kind of bug that produces — appointments
+quietly written into `patient_db` — is not one you spot by reading the file. The variables are
+`APPOINTMENT_DB_HOST`, `APPOINTMENT_DB_NAME` and so on, so the name says which database.
+
+The password has **no default** (`${APPOINTMENT_DB_PASSWORD}` with nothing after the colon),
+same as `JWT_SECRET`. A working default is worse than no default: it works on your machine, so
+nobody notices it shipped.
+
+### Commands
+
+```bash
+docker compose up -d appointment-db          # just this service's database (host port 5433)
+cd appointment-service && ./mvnw spring-boot:run
+```
+
+Look for `Successfully applied 1 migration` in the startup log the first time.
+
+---
+
+## appointment-service — step 2: names are copied, not looked up ✅
+
+**Decision: the appointment row stores `patient_name` and `doctor_name`, copied in at booking
+time.** We do not call patient-service to resolve them.
+
+Two reasons, and the second is the real one.
+
+**It is the only option that is cheap.** `patients` is in another database, so a list of
+appointments cannot JOIN to it. The alternative is one HTTP call per row — 50 appointments on
+screen, 50 calls — and patient-service being down would mean appointments cannot be listed at all.
+
+**It is also the correct answer.** An appointment is a record of something that happened, like a
+receipt. A receipt shows the price you actually paid; it does not change when the shop puts the
+price up. If a patient marries and is renamed from "Asha Mehta" to "Asha Rao", March's booking
+should still read "Asha Mehta" — that is who was booked in that day. A live lookup would silently
+rewrite every past booking. The id still points at the live record when you need today's truth.
+
+The word for this is a **snapshot** (or denormalisation): the value as it was, stored next to the
+id that points at the value as it is.
+
+**Two things it does not fix, said out loud:**
+
+- The ids are still unverified. `POST /api/appointments` with `doctor_id: 99999` is accepted —
+  nothing, here or in the database, checks that doctor exists. Already in the table below.
+- A genuine correction does not propagate. Fix a misspelled name in patient-service and rows
+  already written here keep the old spelling. Fixing those would be a deliberate update, which we
+  have not built.
+
+---
+
+## appointment-service — step 3: it verifies the same tokens, it does not issue them ✅
+
+**Decision: appointment-service shares `JWT_SECRET` with patient-service and checks tokens
+itself.** It has no users table, no login endpoint and it never calls patient-service.
+
+Before this, `curl http://localhost:8082/api/appointments` returned every appointment in the
+database to anybody who could reach the port. Now the same call without a token gets a 401.
+
+**How it works.** Patient-service signs a token with the shared secret: the `subject` is the
+user's email, a `role` claim says ADMIN or DOCTOR. Appointment-service's `JwtAuthFilter` reads
+`Authorization: Bearer <token>`, verifies the signature with the same secret, and trusts what is
+inside — email becomes the logged-in name, `role` becomes the single `ROLE_ADMIN` or `ROLE_DOCTOR`
+authority. A forged or edited token fails the signature check; a token with no `role` claim leaves
+the request anonymous rather than logged in with no powers at all.
+
+The filter never rejects anything itself. No token simply means anonymous, and `SecurityConfig`
+decides what anonymous may do: preflight `OPTIONS` and the two actuator health URLs are open,
+`DELETE /api/appointments/**` needs ADMIN, everything else needs any logged-in staff member.
+First matching rule wins, so `anyRequest()` stays last.
+
+**Why not ask patient-service?** A call per request would make every appointment page depend on
+patient-service being up, and add a round trip to every request. Verifying a signature is local
+and takes microseconds. The cost is a shared secret: rotating `JWT_SECRET` now means restarting
+both services together.
+
+**The trade-off we accepted.** Patient-service loads the user row on every request, so disabling
+an account locks it out instantly. Appointment-service has no users table to look in — it believes
+the token. Disable a doctor at 10:00 and their already-issued token still books appointments until
+it expires, up to 60 minutes later. Patients data is already closed to them; appointments are not.
+The real fix is short-lived tokens plus a revocation list, which is stage 6 work. It is in the
+table below.
+
+---
+
 ## Known problems to fix
 
 | What | Where | Stage |
 |---|---|---|
 | `GET /api/patients` returns **every** patient, no limit | `PatientController.java:47` | 4 |
+| A **disabled account's token still works** against appointment-service until it expires (up to 60 min) — no users table to check `enabled` | `appointment-service/.../security/JwtAuthFilter.java` | 6 |
+| appointment-service has **no tests** (only the generated empty context test) | `appointment-service/src/test/` | 3 |
+| appointment-service is **not containerised** — no Dockerfile, not in `docker-compose.yml` | `appointment-service/` | 1 |
+| Nothing checks that an appointment's `patient_id` / `doctor_id` exist (different database, no FK) | `AppointmentService.java` | 4 |
 | No limit on login attempts | `/api/auth/login` | 6 |
 | Can't log a user out before their token expires | `JwtService` | 6 |
 | Two people editing one patient — last save silently wins | `Patient.java` | 4 |
