@@ -1,0 +1,11 @@
+meta {
+  name: Delete patient
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{gatewayUrl}}/api/patients/{{patientId}}
+  body: none
+  auth: inherit
+}

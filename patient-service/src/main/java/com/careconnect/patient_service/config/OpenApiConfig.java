@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.info.Info;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
+import io.swagger.v3.oas.annotations.servers.Server;
 
 /**
  * Settings for the generated API docs (springdoc / OpenAPI).
@@ -19,7 +20,11 @@ import io.swagger.v3.oas.annotations.security.SecurityScheme;
         info = @Info(title = "CareConnect Patient Service API", version = "v1",
                 description = "Patients, doctors and authentication for the CareConnect clinic system."),
         // Every endpoint is documented as needing the "bearerAuth" scheme defined below.
-        security = @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH))
+        security = @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH),
+        servers = {
+                @Server(url = "${app.openapi.gateway-url:http://localhost:8080}", description = "API gateway"),
+                @Server(url = "${app.openapi.direct-url:http://localhost:8081}", description = "Direct")
+        })
 @SecurityScheme(
         name = OpenApiConfig.BEARER_AUTH,
         type = SecuritySchemeType.HTTP,   // plain HTTP authentication ...

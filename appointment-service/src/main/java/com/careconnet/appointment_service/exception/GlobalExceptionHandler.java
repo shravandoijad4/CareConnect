@@ -34,6 +34,21 @@ public class GlobalExceptionHandler {
                         request.getRequestURI()));
     }
 
+    @ExceptionHandler(AppointmentAccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleAppointmentAccessDenied(
+            AppointmentAccessDeniedException ex,
+            HttpServletRequest request) {
+
+        log.warn("{} {} -> 403", request.getMethod(), request.getRequestURI());
+
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ErrorResponse.of(
+                        HttpStatus.FORBIDDEN.value(),
+                        HttpStatus.FORBIDDEN.getReasonPhrase(),
+                        ex.getMessage(),
+                        request.getRequestURI()));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidation(
             MethodArgumentNotValidException ex,

@@ -1,0 +1,20 @@
+meta {
+  name: Create staff user
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{gatewayUrl}}/api/users
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "email": "nurse@careconnect.local",
+    "password": "change-me",
+    "fullName": "Nurse Joy",
+    "role": "DOCTOR"
+  }
+}

@@ -1,0 +1,36 @@
+meta {
+  name: Create patient
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{gatewayUrl}}/api/patients
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "firstName": "Asha",
+    "lastName": "Patil",
+    "email": "asha.patil@example.com",
+    "phone": "9876543210",
+    "dateOfBirth": "1991-04-17",
+    "gender": "FEMALE",
+    "bloodGroup": "O+"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setEnvVar("patientId", res.getBody().id);
+    bru.setEnvVar("patientName", res.getBody().firstName + " " + res.getBody().lastName);
+  }
+}
+
+tests {
+  test("patient is created", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+}

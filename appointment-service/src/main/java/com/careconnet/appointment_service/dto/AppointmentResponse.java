@@ -1,3 +1,4 @@
+
 package com.careconnet.appointment_service.dto;
 
 import java.time.LocalDateTime;
@@ -22,6 +23,24 @@ public record AppointmentResponse(
                 appointment.getPatientName(),
                 appointment.getDoctorName(),
                 appointment.getAppointmentDateTime(),
-                appointment.getStatus());
+                appointment.getStatus()
+        );
+    }
+
+    public static AppointmentResponse from(
+            Appointment appointment,
+            PatientResponse patient) {
+
+        String patientName = patient.firstName() + " " + patient.lastName();
+
+        return new AppointmentResponse(
+                appointment.getId(),
+                appointment.getPatientId(),
+                appointment.getDoctorId(),
+                patientName,
+                appointment.getDoctorName(),
+                appointment.getAppointmentDateTime(),
+                appointment.getStatus()
+        );
     }
 }

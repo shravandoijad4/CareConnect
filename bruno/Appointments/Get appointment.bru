@@ -1,0 +1,11 @@
+meta {
+  name: Get appointment
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{gatewayUrl}}/api/appointments/{{appointmentId}}
+  body: none
+  auth: inherit
+}

@@ -1,0 +1,25 @@
+meta {
+  name: Login as doctor
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{gatewayUrl}}/api/auth/login
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "doctor@careconnect.local",
+    "password": "change-me"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setEnvVar("token", res.getBody().token);
+    bru.setEnvVar("role", res.getBody().role);
+  }
+}

@@ -1,0 +1,17 @@
+meta {
+  name: Delete appointment
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{gatewayUrl}}/api/appointments/{{appointmentId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("only an ADMIN may delete", function () {
+    expect(res.getStatus()).to.equal(bru.getEnvVar("role") === "ADMIN" ? 204 : 403);
+  });
+}

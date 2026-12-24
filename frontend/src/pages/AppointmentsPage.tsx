@@ -16,7 +16,7 @@ import Modal from '../components/Modal';
 const patientLabel = (p: Patient) => `${p.firstName} ${p.lastName}`;
 
 export default function AppointmentsPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, doctorId } = useAuth();
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
@@ -69,17 +69,24 @@ export default function AppointmentsPage() {
   if (loading) return <p>Loading…</p>;
   if (error) return <p className="error">{error}</p>;
 
+  const ownDoctor = isAdmin ? null : doctors.find((d) => d.id === doctorId) ?? null;
+  const canBook = patients.length > 0 && doctors.length > 0 && (isAdmin || ownDoctor !== null);
+  const canModify = (a: Appointment) => isAdmin || (doctorId !== null && a.doctorId === doctorId);
+
   return (
     <section>
       <div className="toolbar">
         <h2>Appointments</h2>
-        <button className="btn primary" onClick={() => setBooking(true)} disabled={!patients.length || !doctors.length}>
+        <button className="btn primary" onClick={() => setBooking(true)} disabled={!canBook}>
           Book appointment
         </button>
       </div>
 
       {!patients.length || !doctors.length ? (
         <p className="error">You need at least one patient and one doctor before booking.</p>
+      ) : null}
+      {!isAdmin && patients.length > 0 && doctors.length > 0 && !ownDoctor ? (
+        <p className="error">Your account has no doctor profile, so you can only view appointments.</p>
       ) : null}
       {actionError && <p className="error">{actionError}</p>}
 
@@ -105,7 +112,12 @@ export default function AppointmentsPage() {
               <td>{a.patientName}</td>
               <td>{a.doctorName}</td>
               <td>
-                <select value={a.status} onChange={(e) => void onStatusChange(a, e.target.value as AppointmentStatus)}>
+                <select
+                  value={a.status}
+                  disabled={!canModify(a)}
+                  title={canModify(a) ? undefined : 'Only this appointment’s doctor or an admin can change its status'}
+                  onChange={(e) => void onStatusChange(a, e.target.value as AppointmentStatus)}
+                >
                   {APPOINTMENT_STATUSES.map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -131,6 +143,7 @@ export default function AppointmentsPage() {
           <BookingForm
             patients={patients}
             doctors={doctors}
+            lockedDoctorId={ownDoctor?.id ?? null}
             onCancel={() => setBooking(false)}
             onSaved={async () => {
               setBooking(false);
@@ -146,16 +159,18 @@ export default function AppointmentsPage() {
 function BookingForm({
   patients,
   doctors,
+  lockedDoctorId,
   onCancel,
   onSaved,
 }: {
   patients: Patient[];
   doctors: Doctor[];
+  lockedDoctorId: number | null;
   onCancel: () => void;
   onSaved: () => Promise<void>;
 }) {
   const [patientId, setPatientId] = useState(patients[0]?.id ?? 0);
-  const [doctorId, setDoctorId] = useState(doctors[0]?.id ?? 0);
+  const [doctorId, setDoctorId] = useState(lockedDoctorId ?? doctors[0]?.id ?? 0);
   const [when, setWhen] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -203,8 +218,12 @@ function BookingForm({
 
       <label>
         Doctor
-        <select value={doctorId} onChange={(e) => setDoctorId(Number(e.target.value))}>
-          {doctors.map((d) => (
+        <select
+          value={doctorId}
+          disabled={lockedDoctorId !== null}
+          onChange={(e) => setDoctorId(Number(e.target.value))}
+        >
+          {(lockedDoctorId === null ? doctors : doctors.filter((d) => d.id === lockedDoctorId)).map((d) => (
             <option key={d.id} value={d.id}>
               {d.fullName}
             </option>

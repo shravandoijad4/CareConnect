@@ -5,6 +5,7 @@ import { UNAUTHORIZED_EVENT } from '../api/client';
 interface AuthValue {
   session: Session | null;
   isAdmin: boolean;
+  doctorId: number | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
 }
@@ -42,7 +43,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session, logout]);
 
   const value = useMemo<AuthValue>(
-    () => ({ session, isAdmin: session?.role === ('ADMIN' satisfies Role), login, logout }),
+    () => ({
+      session,
+      isAdmin: session?.role === ('ADMIN' satisfies Role),
+      doctorId: session?.doctorId ?? null,
+      login,
+      logout,
+    }),
     [session, login, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -12,6 +12,14 @@ logging:
 
 springdoc:
   api-docs:
-    enabled: false            # no /v3/api-docs JSON in production
+    enabled: ${SPRINGDOC_ENABLED:false}
   swagger-ui:
-    enabled: false            # no /swagger-ui page either - it lists every endpoint to anyone who asks
+    enabled: ${SPRINGDOC_ENABLED:false}
+eureka:
+  client:
+    register-with-eureka: true
+    fetch-registry: true
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true

@@ -45,6 +45,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
         var auth = new UsernamePasswordAuthenticationToken(
                 email, null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+        auth.setDetails(doctorId(claims));
         SecurityContextHolder.getContext().setAuthentication(auth);
+    }
+
+    private static Long doctorId(Claims claims) {
+        Object raw = claims.get("doctorId");
+        return raw instanceof Number number ? number.longValue() : null;
     }
 }

@@ -1,0 +1,17 @@
+meta {
+  name: Change status
+  type: http
+  seq: 7
+}
+
+patch {
+  url: {{gatewayUrl}}/api/appointments/{{appointmentId}}/status
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "status": "COMPLETED"
+  }
+}

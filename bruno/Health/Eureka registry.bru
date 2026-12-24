@@ -1,0 +1,24 @@
+meta {
+  name: Eureka registry
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{eurekaUrl}}/eureka/apps
+  body: none
+  auth: none
+}
+
+headers {
+  Accept: application/json
+}
+
+tests {
+  test("both services are registered and UP", function () {
+    const apps = res.getBody().applications.application;
+    const up = apps.filter((a) => a.instance.some((i) => i.status === "UP")).map((a) => a.name);
+    expect(up).to.include("PATIENT-SERVICE");
+    expect(up).to.include("APPOINTMENT-SERVICE");
+  });
+}

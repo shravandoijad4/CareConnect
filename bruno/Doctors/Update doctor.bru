@@ -1,0 +1,23 @@
+meta {
+  name: Update doctor
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{gatewayUrl}}/api/doctors/{{doctorId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "fullName": "Dr Meera Rao",
+    "specialization": "Interventional Cardiology",
+    "licenseNumber": "MH-2026-0042",
+    "phone": "9876512345",
+    "department": "Cardiology",
+    "yearsExperience": 10,
+    "bio": "Consultant interventional cardiologist."
+  }
+}

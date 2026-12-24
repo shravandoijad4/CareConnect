@@ -1,0 +1,11 @@
+meta {
+  name: Get doctor
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{gatewayUrl}}/api/doctors/{{doctorId}}
+  body: none
+  auth: inherit
+}

@@ -1,0 +1,23 @@
+meta {
+  name: Update patient
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{gatewayUrl}}/api/patients/{{patientId}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "firstName": "Asha",
+    "lastName": "Patil",
+    "email": "asha.patil@example.com",
+    "phone": "9876500000",
+    "dateOfBirth": "1991-04-17",
+    "gender": "FEMALE",
+    "bloodGroup": "O+"
+  }
+}

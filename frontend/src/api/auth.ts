@@ -16,10 +16,25 @@ export interface Session {
   email: string;
   fullName: string;
   role: Role;
+  doctorId: number | null;
   expiresAt: number; // epoch ms
 }
 
 const KEY = 'careconnect.session';
+
+export function doctorIdFromToken(token: string): number | null {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const claims = JSON.parse(atob(padded)) as { doctorId?: unknown };
+    const id = Number(claims.doctorId);
+    return Number.isFinite(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
 
 export function loadSession(): Session | null {
   try {
@@ -30,7 +45,7 @@ export function loadSession(): Session | null {
       localStorage.removeItem(KEY);
       return null;
     }
-    return s;
+    return { ...s, doctorId: doctorIdFromToken(s.token) };
   } catch {
     return null;
   }
@@ -58,6 +73,7 @@ export async function login(email: string, password: string): Promise<Session> {
     email: r.email,
     fullName: r.fullName,
     role: r.role,
+    doctorId: doctorIdFromToken(r.token),
     expiresAt: Date.now() + r.expiresInSeconds * 1000,
   };
   saveSession(session);

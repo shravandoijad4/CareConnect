@@ -1,0 +1,15 @@
+meta {
+  name: Enable or disable doctor
+  type: http
+  seq: 6
+}
+
+patch {
+  url: {{gatewayUrl}}/api/doctors/{{doctorId}}/enabled?value=false
+  body: none
+  auth: inherit
+}
+
+params:query {
+  value: false
+}

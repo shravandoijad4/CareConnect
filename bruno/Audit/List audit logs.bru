@@ -1,0 +1,16 @@
+meta {
+  name: List audit logs
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{gatewayUrl}}/api/audit-logs?entityType=PATIENT&entityId={{patientId}}
+  body: none
+  auth: inherit
+}
+
+params:query {
+  entityType: PATIENT
+  entityId: {{patientId}}
+}

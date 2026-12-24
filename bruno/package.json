@@ -1,0 +1,14 @@
+{
+  "name": "careconnect-api-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Bruno API collection for CareConnect, runnable headlessly with the bru CLI.",
+  "scripts": {
+    "api:test": "bru run --recursive --env Local",
+    "api:test:direct": "bru run --recursive --env Direct",
+    "api:test:ci": "bru run --recursive --env Local --reporter-junit results.xml --reporter-json results.json"
+  },
+  "devDependencies": {
+    "@usebruno/cli": "2.14.0"
+  }
+}

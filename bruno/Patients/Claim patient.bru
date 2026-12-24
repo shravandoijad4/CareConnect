@@ -1,0 +1,11 @@
+meta {
+  name: Claim patient
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{gatewayUrl}}/api/patients/{{patientId}}/claim
+  body: none
+  auth: inherit
+}

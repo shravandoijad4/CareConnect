@@ -1,0 +1,18 @@
+meta {
+  name: List patients
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{gatewayUrl}}/api/patients
+  body: none
+  auth: inherit
+}
+
+script:post-response {
+  if (res.getStatus() === 200 && res.getBody().length > 0) {
+    bru.setEnvVar("patientId", res.getBody()[0].id);
+    bru.setEnvVar("patientName", res.getBody()[0].firstName + " " + res.getBody()[0].lastName);
+  }
+}

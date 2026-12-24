@@ -286,6 +286,47 @@ table below.
 
 ---
 
+## appointment-service — step 4: a doctor sees everything, changes only their own ✅
+
+**The policy.** Any logged-in doctor may read every appointment — the clinic's day is shared
+information, and hiding other doctors' slots would make the schedule useless. But a doctor may
+only *change* appointments that are theirs: their own status updates, their own edits, and new
+bookings only for themselves. ADMIN keeps full control, including delete.
+
+Before this, any doctor could mark any other doctor's appointment CANCELLED. Dr Rao opens the
+list at 09:00, picks the wrong row, and Dr Mehta's 11:00 patient is cancelled with nothing in
+the response to say it was not Dr Rao's to touch.
+
+**How a service with no doctors table knows who you are.** Appointment-service has no users and
+no doctor profiles — it cannot look up "which doctor is this email?". So patient-service puts the
+answer in the token. At login, if the user is a DOCTOR, `AuthService` looks up their
+`doctor_profiles.id` and `JwtService` adds it as a `doctorId` claim. ADMINs have no doctor
+profile, so the claim is simply absent. Appointment-service's `JwtAuthFilter` reads the claim and
+carries it on the authentication; `CurrentUser` hands the service layer three things: the email,
+whether the caller is ADMIN, and the `doctorId` (null when there is none).
+
+`AppointmentService` then does the check in one place: ADMIN passes; a doctor passes only when
+the appointment's `doctor_id` equals their own; a doctor with no `doctorId` claim is **denied**,
+not waved through. Failing closed matters — the absent claim is exactly what an ADMIN token and a
+profile-less doctor token have in common, and only the role tells them apart.
+
+**Why the claim beats asking patient-service.** The alternative is a call to patient-service on
+every write: "what is the doctor id for this email?". That is a network round trip on the hot
+path, and it makes every status change fail when patient-service is down — the same two costs we
+rejected in step 3. The claim travels in a signature-protected token we already parse, so the
+check costs nothing and stays local. The price is that the id is fixed when the token is issued.
+
+**Consequence worth saying out loud: tokens issued before this change carry no `doctorId` claim.**
+Those doctors will be denied every modification until their token expires. Doctors must log in
+again after this deploy. Nothing breaks for reads.
+
+**The frontend only dims buttons.** `useAuth()` exposes `doctorId`, decoded straight from the
+token's middle segment (no library — it is display-only). The status dropdown is disabled on rows
+that are not yours, and the booking form locks the doctor to you. All of it is UX: delete the
+`disabled` attribute in devtools and the server still answers 403.
+
+---
+
 ## Known problems to fix
 
 | What | Where | Stage |

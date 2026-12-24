@@ -1,0 +1,43 @@
+meta {
+  name: Book appointment
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{gatewayUrl}}/api/appointments
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "patientId": {{patientId}},
+    "doctorId": {{doctorId}},
+    "doctorName": "{{doctorName}}",
+    "appointmentDateTime": "{{nextSlot}}"
+  }
+}
+
+vars:pre-request {
+  doctorId: 4
+  doctorName: shravan
+  nextSlot: 11
+}
+
+script:pre-request {
+  const inAnHour = new Date(Date.now() + 60 * 60 * 1000);
+  bru.setVar("nextSlot", inAnHour.toISOString().slice(0, 19));
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setEnvVar("appointmentId", res.getBody().id);
+  }
+}
+
+tests {
+  test("appointment is booked", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+}

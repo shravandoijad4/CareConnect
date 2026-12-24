@@ -18,13 +18,16 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
   - its OWN PostgreSQL database (`appointment_db`, container `appointment-db`, host port 5433) — database-per-service, so no foreign keys to patients or doctors
   - each appointment stores `patient_name`/`doctor_name` as a snapshot taken at booking time (no join, no call to patient-service; a later rename must not rewrite history)
   - `src/main/resources/db/migration/` — Flyway migrations V1..
-  - `security/` — `JwtService` (verify only) and `JwtAuthFilter`; `config/SecurityConfig` — verifies the SAME JWTs patient-service issues using the shared `JWT_SECRET`, with no users table and no call to patient-service; identity and role come from the token's `subject` and `role` claims
-  - roles here: any logged-in staff may read and book appointments, only ADMIN may delete; `/actuator/health`, `/actuator/info` and CORS preflight are open
+  - `security/` — `JwtService` (verify only), `JwtAuthFilter` and `CurrentUser`; `config/SecurityConfig` — verifies the SAME JWTs patient-service issues using the shared `JWT_SECRET`, with no users table and no call to patient-service; identity, role and doctor profile id come from the token's `subject`, `role` and `doctorId` claims
+  - roles here: any logged-in staff may READ every appointment; a DOCTOR may only MODIFY their own (update, status change, and booking only for themselves — `doctorId` must match their own), a DOCTOR whose token carries no `doctorId` is denied; only ADMIN may delete; `/actuator/health`, `/actuator/info` and CORS preflight are open
   - `Dockerfile` exists; no tests yet — a later step
 - `frontend/` — React 18 + TypeScript + Vite, port 5173 (`src/api`, `src/auth`, `src/pages`, `src/components`)
   - `Dockerfile`, `nginx.conf`, `.dockerignore` — two-stage image: Node builds static files, nginx serves them (no Node at runtime)
 - `docker-compose.yml` — `patient-db` and `appointment-db` (Postgres 16), `patient-service`, `frontend`, on a private `careconnect` network with healthchecks (no `appointment-service` container yet)
 - `scripts/db.ps1` — run psql inside the Postgres container (`-c "SQL"` for one query)
+- `api-getway/` — Spring Cloud Gateway, port 8080 (note: the directory name is misspelled). Explicit routes send `/api/auth|patients|doctors|users|audit-logs/**` to patient-service and `/api/appointments/**` to appointment-service by service id (`lb://`), resolved through Eureka. Discovery locator stays on as well, so every service is also reachable at `/{service-id}/**`. Serves one aggregated Swagger UI at `/swagger-ui.html` listing both services.
+- `eureka-server/` — Netflix Eureka service registry, port 8761. Every other service registers with it; the gateway resolves `lb://` names from it.
+- `bruno/` — Bruno API collection (plain-text `.bru` files, version controlled): one folder per area, every request goes through the gateway, `Auth/Login` saves the JWT into the `token` variable and every other request inherits it. `npm run api:test` runs the whole collection headlessly with the `bru` CLI and exits non-zero on a failed assertion; see `bruno/README.md`
 - `docs/production-notes.md` — plain-English notes on the production-readiness work, and the list of known problems still to fix
 
 ## Commands
@@ -44,6 +47,7 @@ Two ways to run it.
 
 Config comes from a root `.env` (copy `.env.example`): `POSTGRES_*`, `JWT_SECRET` (32+ chars, no default, app will not start without it), `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `APP_CORS_ALLOWED_ORIGINS`, `VITE_API_BASE_URL`. Never commit `.env`.
 `SPRING_PROFILES_ACTIVE=prod` loads `application-prod.yml` on top of `application.yml` (INFO logs, no SQL logging, springdoc off); Compose defaults to `prod`, host runs leave it unset for dev defaults.
+`SPRINGDOC_ENABLED=true` turns the OpenAPI JSON and Swagger UI back on without leaving the `prod` profile; it defaults to `false`, so a real deployment stays shut.
 Leave `POSTGRES_HOST` unset for host runs (defaults to `localhost`); Compose sets it to the `patient-db` service name for the containerised app.
 appointment-service uses its own variables so the one shared `.env` stays unambiguous: `APPOINTMENT_POSTGRES_DB`/`_USER`/`_PASSWORD` create the database in the `appointment-db` container, and `APPOINTMENT_DB_HOST`/`APPOINTMENT_DB_PORT`/`APPOINTMENT_DB_NAME`/`APPOINTMENT_DB_USER`/`APPOINTMENT_DB_PASSWORD` are what the service reads (`APPOINTMENT_DB_PASSWORD` has no default, so the app will not start without it). Leave `APPOINTMENT_DB_HOST` unset for host runs; the default port is 5433.
 Run its database only with `docker compose up -d appointment-db`, then `cd appointment-service && ./mvnw spring-boot:run`.
@@ -54,6 +58,7 @@ Run its database only with `docker compose up -d appointment-db`, then `cd appoi
 - Authorization is enforced on the server in `SecurityConfig`. First matching rule wins, so specific rules go before broad ones and `anyRequest()` stays last. Hiding buttons in the frontend is UX only.
 - Roles: ADMIN can delete patients, read audit logs, create users and manage doctors. DOCTOR can read and work with patients and read doctor profiles.
 - `JwtAuthFilter` loads the user from the database on each request, so disabling an account takes effect immediately. The authentication name is the user's email.
+- Tokens carry `role`, plus a `doctorId` claim (the user's `doctor_profiles.id`) for DOCTOR users, so appointment-service can check ownership without a users table or a call to patient-service. ADMINs and doctors with no profile row get no claim. Tokens issued before this existed have no `doctorId`, so those doctors must log in again.
 - Staff accounts are created by an ADMIN (`POST /api/users`, `POST /api/doctors`); the first admin is seeded from env vars only when the users table is empty.
 - Never put emails, passwords or license numbers in logs. Audit rows use the authenticated user, never a client-supplied header.
 - All errors return the `ApiError` shape via `GlobalExceptionHandler`; add a handler there for each new domain exception.
