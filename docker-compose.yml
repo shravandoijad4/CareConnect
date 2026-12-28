@@ -161,8 +161,7 @@ services:
         # cannot be changed by an environment variable after the image is built.
         # It is the URL the BROWSER calls, so it must be reachable from your machine -
         # "patient-service" would only work from inside the Docker network.
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8081}
-        VITE_APPOINTMENTS_API_BASE_URL: ${VITE_APPOINTMENTS_API_BASE_URL:-http://localhost:8082}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
     container_name: careconnect-frontend
     depends_on:
       - patient-service              # ordering only; the browser, not nginx, calls the API

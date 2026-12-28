@@ -2,7 +2,6 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../api/client';
 import type { CreateDoctorRequest, Doctor } from '../api/doctors';
 
-// While typing, every input holds text, so the form keeps all values as strings.
 type Fields = Record<keyof CreateDoctorRequest, string>;
 
 function validate(f: Fields, adding: boolean): Record<string, string> {
@@ -22,7 +21,7 @@ function validate(f: Fields, adding: boolean): Record<string, string> {
 }
 
 interface Props {
-  doctor: Doctor | null; // null = adding a new doctor, otherwise editing this one
+  doctor: Doctor | null;
   onSubmit: (d: CreateDoctorRequest) => Promise<void>;
   onCancel: () => void;
 }
@@ -30,7 +29,6 @@ interface Props {
 export default function DoctorForm({ doctor, onSubmit, onCancel }: Props) {
   const adding = doctor === null;
 
-  // Start from the doctor's values when editing, or empty when adding. ?? turns null into ''.
   const [f, setF] = useState<Fields>({
     fullName: doctor?.fullName ?? '',
     email: doctor?.email ?? '',
@@ -46,15 +44,14 @@ export default function DoctorForm({ doctor, onSubmit, onCancel }: Props) {
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Returns an onChange handler for one field: copy the old values, replace just that one.
   const set = (k: keyof Fields) => (ev: { target: { value: string } }) => setF({ ...f, [k]: ev.target.value });
 
   async function submit(ev: FormEvent) {
-    ev.preventDefault(); // stop the browser's default page reload
+    ev.preventDefault();
     setServerError(null);
     const v = validate(f, adding);
     setErrors(v);
-    if (Object.keys(v).length) return; // stop here if anything is invalid
+    if (Object.keys(v).length) return;
     setSaving(true);
     try {
       await onSubmit({
@@ -63,52 +60,134 @@ export default function DoctorForm({ doctor, onSubmit, onCancel }: Props) {
         password: f.password,
         specialization: f.specialization.trim(),
         licenseNumber: f.licenseNumber.trim(),
-        phone: f.phone.trim() || undefined, // empty text becomes "not sent"
+        phone: f.phone.trim() || undefined,
         department: f.department.trim() || undefined,
         yearsExperience: f.yearsExperience ? Number(f.yearsExperience) : undefined,
         bio: f.bio.trim() || undefined,
       });
     } catch (err) {
-      // Show the backend's own messages, e.g. 409 "license number already exists".
       if (err instanceof ApiError) {
         setErrors(err.fieldErrors);
         setServerError(err.message + (err.requestId ? ` (request ${err.requestId})` : ''));
-      } else setServerError('Unexpected error');
+      } else {
+        setServerError('Unexpected error while saving doctor');
+      }
       setSaving(false);
     }
   }
 
-  // Small helper: label + input + error message under it.
-  const field = (k: keyof Fields, label: string, input: ReactNode) => (
-    <label className="field">
-      <span>{label}</span>
+  const field = (k: keyof Fields, label: string, required: boolean, input: ReactNode, full = false) => (
+    <label className={`field ${full ? 'full' : ''}`}>
+      <span className="field-label">
+        {label}
+        {required && <span className="req">*</span>}
+      </span>
       {input}
       {errors[k] && <small className="err">{errors[k]}</small>}
     </label>
   );
 
   return (
-    <form onSubmit={submit} noValidate>
-      <h2>{adding ? 'Add doctor' : 'Edit doctor'}</h2>
-      {serverError && <div className="banner error">{serverError}</div>}
+    <form onSubmit={(e) => void submit(e)} noValidate>
+      {serverError && (
+        <div className="banner error" role="alert">
+          <span>{serverError}</span>
+        </div>
+      )}
       <div className="grid">
-        {field('fullName', 'Full name *', <input value={f.fullName} onChange={set('fullName')} maxLength={100} />)}
-        {field('email', 'Email *', <input type="email" value={f.email} onChange={set('email')} disabled={!adding} />)}
+        {field(
+          'fullName',
+          'Full name',
+          true,
+          <input placeholder="Dr. Rohan Rao" value={f.fullName} onChange={set('fullName')} maxLength={100} />,
+        )}
+        {field(
+          'email',
+          'Login email',
+          true,
+          <input
+            type="email"
+            placeholder="dr.rao@careconnect.local"
+            value={f.email}
+            onChange={set('email')}
+            disabled={!adding}
+          />,
+        )}
         {adding &&
-          field('password', 'Password * (min 8)', <input type="password" value={f.password} onChange={set('password')} maxLength={72} />)}
-        {field('specialization', 'Specialization *', <input value={f.specialization} onChange={set('specialization')} maxLength={100} />)}
-        {field('licenseNumber', 'License number *', <input value={f.licenseNumber} onChange={set('licenseNumber')} maxLength={50} />)}
-        {field('phone', 'Phone', <input value={f.phone} onChange={set('phone')} maxLength={30} />)}
-        {field('department', 'Department', <input value={f.department} onChange={set('department')} maxLength={100} />)}
-        {field('yearsExperience', 'Years of experience', <input inputMode="numeric" value={f.yearsExperience} onChange={set('yearsExperience')} />)}
-        {field('bio', 'Bio', <textarea value={f.bio} onChange={set('bio')} maxLength={1000} rows={3} />)}
+          field(
+            'password',
+            'Temporary password (min 8 chars)',
+            true,
+            <input
+              type="password"
+              placeholder="At least 8 characters"
+              value={f.password}
+              onChange={set('password')}
+              maxLength={72}
+            />,
+            true,
+          )}
+        {field(
+          'specialization',
+          'Specialization',
+          true,
+          <input
+            placeholder="Cardiology"
+            value={f.specialization}
+            onChange={set('specialization')}
+            maxLength={100}
+          />,
+        )}
+        {field(
+          'licenseNumber',
+          'Medical license number',
+          true,
+          <input placeholder="MCI-20491" value={f.licenseNumber} onChange={set('licenseNumber')} maxLength={50} />,
+        )}
+        {field(
+          'department',
+          'Department',
+          false,
+          <input placeholder="Outpatient Cardiology" value={f.department} onChange={set('department')} maxLength={100} />,
+        )}
+        {field(
+          'yearsExperience',
+          'Years of experience',
+          false,
+          <input
+            inputMode="numeric"
+            placeholder="12"
+            value={f.yearsExperience}
+            onChange={set('yearsExperience')}
+          />,
+        )}
+        {field(
+          'phone',
+          'Contact phone',
+          false,
+          <input placeholder="+91 98765 43210" value={f.phone} onChange={set('phone')} maxLength={30} />,
+          true,
+        )}
+        {field(
+          'bio',
+          'Clinical bio & notes',
+          false,
+          <textarea
+            placeholder="Areas of focus, clinic hours, or credentials…"
+            value={f.bio}
+            onChange={set('bio')}
+            maxLength={1000}
+            rows={3}
+          />,
+          true,
+        )}
       </div>
       <div className="actions">
         <button type="button" className="btn" onClick={onCancel} disabled={saving}>
           Cancel
         </button>
         <button type="submit" className="btn primary" disabled={saving}>
-          {saving ? 'Saving...' : 'Save'}
+          {saving ? 'Saving…' : adding ? 'Create doctor account' : 'Save changes'}
         </button>
       </div>
     </form>

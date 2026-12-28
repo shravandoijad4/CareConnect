@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listAuditLogs, type AuditLog } from '../api/audit';
 
-const ACTION_LABELS: Record<string, { verb: string; cls: string }> = {
-  CREATE: { verb: 'created', cls: 'create' },
-  VIEW: { verb: 'viewed', cls: 'view' },
-  UPDATE: { verb: 'updated', cls: 'update' },
-  DELETE: { verb: 'deleted', cls: 'delete' },
+const ACTION_LABELS: Record<string, { verb: string; cls: string; title: string }> = {
+  CREATE: { verb: 'created', cls: 'create', title: 'Created' },
+  UPDATE: { verb: 'updated', cls: 'update', title: 'Updated' },
+  DELETE: { verb: 'deleted', cls: 'delete', title: 'Deleted' },
+  VIEW: { verb: 'viewed', cls: 'view', title: 'Viewed' },
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -16,6 +16,7 @@ const FIELD_LABELS: Record<string, string> = {
   dateOfBirth: 'Date of birth',
   gender: 'Gender',
   bloodGroup: 'Blood group',
+  doctorId: 'Assigned doctor ID',
 };
 
 const label = (field: string) => FIELD_LABELS[field] ?? field;
@@ -44,8 +45,8 @@ function Details({ log }: { log: AuditLog }) {
           const ch = isObject(c) ? c : {};
           return (
             <li key={field}>
-              <strong>{label(field)}:</strong> <span className="old">{show(ch.old)}</span> <span aria-hidden>→</span>{' '}
-              <span className="new">{show(ch.new)}</span>
+              <strong>{label(field)}:</strong> <span className="old">{show(ch.old)}</span>{' '}
+              <span aria-hidden="true">→</span> <span className="new">{show(ch.new)}</span>
             </li>
           );
         })}
@@ -56,7 +57,7 @@ function Details({ log }: { log: AuditLog }) {
   if (isObject(d.deletedRecord)) {
     return (
       <div className="deleted-record">
-        <span className="muted">Record before deletion:</span>
+        <span className="muted">Snapshot before deletion:</span>
         <dl>
           {Object.entries(d.deletedRecord).map(([field, v]) => (
             <div key={field}>
@@ -104,44 +105,131 @@ export default function AuditPage() {
 
   return (
     <section>
-      <h2 className="page-title">Activity log</h2>
-      <p className="muted">A record of everything done to patient data: who did it, when, and what changed.</p>
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Audit Log</h2>
+          <p className="page-subtitle">
+            Compliance trail of every create, view, update, and delete performed on patient records.
+          </p>
+        </div>
+        <div className="header-actions">
+          <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
+            ↻ Refresh
+          </button>
+        </div>
+      </div>
 
-      <div className="chips">
-        <button className={'chip' + (action === '' ? ' active' : '')} onClick={() => setAction('')}>
-          All ({logs.length})
+      <div className="stats-grid">
+        <button
+          type="button"
+          className={`stat-card ${action === '' ? 'active' : ''}`}
+          onClick={() => setAction('')}
+        >
+          <span className="stat-label">All events</span>
+          <span className="stat-value">{logs.length}</span>
+          <span className="stat-meta">{patientId ? `Filtered to patient #${patientId}` : 'Recent audit history'}</span>
         </button>
-        {Object.entries(ACTION_LABELS).map(([key, a]) => (
+
+        {Object.entries(ACTION_LABELS).map(([key, meta]) => (
           <button
             key={key}
-            className={`chip ${a.cls}` + (action === key ? ' active' : '')}
+            type="button"
+            className={`stat-card ${action === key ? 'active' : ''}`}
             onClick={() => setAction(action === key ? '' : key)}
           >
-            {key[0] + key.slice(1).toLowerCase()} ({counts[key] ?? 0})
+            <span className="stat-label">{meta.title}</span>
+            <span className="stat-value">{counts[key] ?? 0}</span>
+            <span className="stat-meta">{key} actions</span>
           </button>
         ))}
       </div>
 
       <div className="toolbar">
-        <input
-          placeholder="Filter by patient ID"
-          inputMode="numeric"
-          value={patientId}
-          onChange={(e) => setPatientId(e.target.value.replace(/\D/g, ''))}
-        />
-        <button className="btn" onClick={() => void load()}>
-          Refresh
-        </button>
+        <div className="search-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.35-4.35" />
+          </svg>
+          <input
+            type="search"
+            placeholder="Filter by numeric patient ID (e.g. 12)…"
+            inputMode="numeric"
+            value={patientId}
+            onChange={(e) => setPatientId(e.target.value.replace(/\D/g, ''))}
+          />
+          {patientId && (
+            <button type="button" className="search-clear" aria-label="Clear patient ID" onClick={() => setPatientId('')}>
+              ×
+            </button>
+          )}
+        </div>
+
+        <div className="filter-group">
+          <button
+            type="button"
+            className={`pill-btn ${action === '' ? 'active' : ''}`}
+            onClick={() => setAction('')}
+          >
+            All ({logs.length})
+          </button>
+          {Object.entries(ACTION_LABELS).map(([key, a]) => (
+            <button
+              key={key}
+              type="button"
+              className={`pill-btn ${action === key ? 'active' : ''}`}
+              onClick={() => setAction(action === key ? '' : key)}
+            >
+              {a.title} ({counts[key] ?? 0})
+            </button>
+          ))}
+        </div>
       </div>
 
-      {loading && <p className="state">Loading...</p>}
-      {error && <div className="banner error">{error}</div>}
-      {!loading && !error && visible.length === 0 && <p className="state">No activity found.</p>}
+      {error && (
+        <div className="banner error" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn sm" onClick={() => void load()}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="skeleton-card" aria-label="Loading audit log">
+          <div className="skeleton-row" />
+          <div className="skeleton-row" />
+          <div className="skeleton-row" />
+        </div>
+      )}
+
+      {!loading && !error && visible.length === 0 && (
+        <div className="empty-state">
+          <span className="empty-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+          </span>
+          <h3>No audit activity found</h3>
+          <p>No recorded events match the selected action or patient ID filter.</p>
+          {(action || patientId) && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setAction('');
+                setPatientId('');
+              }}
+            >
+              Reset filters
+            </button>
+          )}
+        </div>
+      )}
 
       {!loading && !error && visible.length > 0 && (
         <ol className="timeline">
           {visible.map((l) => {
-            const a = ACTION_LABELS[l.action] ?? { verb: l.action.toLowerCase(), cls: 'view' };
+            const a = ACTION_LABELS[l.action] ?? { verb: l.action.toLowerCase(), cls: 'view', title: l.action };
             const entity = l.entityType.charAt(0) + l.entityType.slice(1).toLowerCase();
             return (
               <li key={l.id} className={`event ${a.cls}`}>
@@ -151,16 +239,20 @@ export default function AuditPage() {
                     {entity}
                     {l.entityId != null ? ` #${l.entityId}` : ''} was {a.verb}
                   </span>
+                  {l.performedBy && <span className="muted">by {l.performedBy}</span>}
                   <time className="muted" title={new Date(l.createdAt).toLocaleString()}>
                     {timeAgo(l.createdAt)} · {new Date(l.createdAt).toLocaleString()}
                   </time>
                 </div>
                 <Details log={l} />
                 <details className="tech">
-                  <summary>Technical info</summary>
-                  <div>
-                    By: {l.performedBy ?? 'unknown'} · IP: {l.ipAddress ?? '-'} · Request:{' '}
-                    <span className="mono">{l.requestId ?? '-'}</span>
+                  <summary>Technical metadata</summary>
+                  <div className="tech-meta">
+                    <span>Actor: {l.performedBy ?? 'unknown'}</span>
+                    <span>IP: {l.ipAddress ?? '—'}</span>
+                    <span>
+                      Request ID: <span className="mono">{l.requestId ?? '—'}</span>
+                    </span>
                   </div>
                 </details>
               </li>

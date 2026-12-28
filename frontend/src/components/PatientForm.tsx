@@ -38,8 +38,6 @@ export default function PatientForm({ patient, onSubmit, onCancel }: Props) {
     gender: patient?.gender ?? '',
     bloodGroup: patient?.bloodGroup ?? '',
   });
-  // Doctor is held as a string because <select> values are strings; '' means Unassigned.
-  // Prefilled from the patient so an admin editing other fields does not unassign them.
   const { isAdmin } = useAuth();
   const [doctorId, setDoctorId] = useState<string>(patient?.doctorId != null ? String(patient.doctorId) : '');
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -71,62 +69,104 @@ export default function PatientForm({ patient, onSubmit, onCancel }: Props) {
         lastName: f.lastName.trim(),
         email: f.email.trim(),
         phone: f.phone || undefined,
-        // Admin always sends the selected value (null = unassign); doctors send nothing.
         ...(isAdmin ? { doctorId: doctorId ? Number(doctorId) : null } : {}),
       } as PatientRequest);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrors(err.fieldErrors);
         setServerError(err.message + (err.requestId ? ` (request ${err.requestId})` : ''));
-      } else setServerError('Unexpected error');
+      } else {
+        setServerError('Unexpected error while saving patient');
+      }
       setSaving(false);
     }
   }
 
-  const field = (k: keyof Fields, label: string, input: ReactNode) => (
-    <label className="field">
-      <span>{label}</span>
+  const field = (k: keyof Fields, label: string, required: boolean, input: ReactNode, full = false) => (
+    <label className={`field ${full ? 'full' : ''}`}>
+      <span className="field-label">
+        {label}
+        {required && <span className="req">*</span>}
+      </span>
       {input}
       {errors[k] && <small className="err">{errors[k]}</small>}
     </label>
   );
 
   return (
-    <form onSubmit={submit} noValidate>
-      <h2>{patient ? 'Edit patient' : 'Add patient'}</h2>
-      {serverError && <div className="banner error">{serverError}</div>}
+    <form onSubmit={(e) => void submit(e)} noValidate>
+      {serverError && (
+        <div className="banner error" role="alert">
+          <span>{serverError}</span>
+        </div>
+      )}
       <div className="grid">
-        {field('firstName', 'First name *', <input value={f.firstName} onChange={set('firstName')} maxLength={100} />)}
-        {field('lastName', 'Last name *', <input value={f.lastName} onChange={set('lastName')} maxLength={100} />)}
-        {field('email', 'Email *', <input type="email" value={f.email} onChange={set('email')} />)}
-        {field('phone', 'Phone (10 digits)', <input inputMode="numeric" value={f.phone} onChange={set('phone')} />)}
-        {field('dateOfBirth', 'Date of birth *', <input type="date" value={f.dateOfBirth} onChange={set('dateOfBirth')} />)}
+        {field(
+          'firstName',
+          'First name',
+          true,
+          <input placeholder="Asha" value={f.firstName} onChange={set('firstName')} maxLength={100} />,
+        )}
+        {field(
+          'lastName',
+          'Last name',
+          true,
+          <input placeholder="Mehta" value={f.lastName} onChange={set('lastName')} maxLength={100} />,
+        )}
+        {field(
+          'email',
+          'Email address',
+          true,
+          <input type="email" placeholder="asha.mehta@example.com" value={f.email} onChange={set('email')} />,
+        )}
+        {field(
+          'phone',
+          'Phone (10 digits)',
+          false,
+          <input inputMode="numeric" placeholder="9876543210" maxLength={10} value={f.phone} onChange={set('phone')} />,
+        )}
+        {field(
+          'dateOfBirth',
+          'Date of birth',
+          true,
+          <input
+            type="date"
+            max={new Date().toISOString().slice(0, 10)}
+            value={f.dateOfBirth}
+            onChange={set('dateOfBirth')}
+          />,
+        )}
         {field(
           'gender',
-          'Gender *',
+          'Gender',
+          true,
           <select value={f.gender} onChange={set('gender')}>
-            <option value="">Select...</option>
+            <option value="">Select gender…</option>
             {GENDERS.map((g) => (
-              <option key={g}>{g}</option>
+              <option key={g} value={g}>
+                {g[0] + g.slice(1).toLowerCase()}
+              </option>
             ))}
           </select>,
         )}
         {field(
           'bloodGroup',
-          'Blood group *',
+          'Blood group',
+          true,
           <select value={f.bloodGroup} onChange={set('bloodGroup')}>
-            <option value="">Select...</option>
+            <option value="">Select blood group…</option>
             {BLOOD_GROUPS.map((g) => (
-              <option key={g}>{g}</option>
+              <option key={g} value={g}>
+                {g}
+              </option>
             ))}
           </select>,
         )}
         {isAdmin && (
           <label className="field">
-            <span>Doctor</span>
+            <span className="field-label">Assigned doctor</span>
             <select value={doctorId} onChange={(ev) => setDoctorId(ev.target.value)}>
               <option value="">Unassigned</option>
-              {/* Keep the current doctor selectable even if the list failed to load or they are disabled. */}
               {patient?.doctorId != null && !doctors.some((d) => d.id === patient.doctorId) && (
                 <option value={patient.doctorId}>{patient.doctorName ?? `Doctor #${patient.doctorId}`}</option>
               )}
@@ -135,7 +175,7 @@ export default function PatientForm({ patient, onSubmit, onCancel }: Props) {
                 .map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.fullName}
-                    {d.department ? ` - ${d.department}` : ''}
+                    {d.department ? ` — ${d.department}` : ''}
                   </option>
                 ))}
             </select>
@@ -148,7 +188,7 @@ export default function PatientForm({ patient, onSubmit, onCancel }: Props) {
           Cancel
         </button>
         <button type="submit" className="btn primary" disabled={saving}>
-          {saving ? 'Saving...' : 'Save'}
+          {saving ? 'Saving…' : patient ? 'Save changes' : 'Create patient'}
         </button>
       </div>
     </form>
