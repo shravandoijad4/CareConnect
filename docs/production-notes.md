@@ -333,9 +333,7 @@ that are not yours, and the booking form locks the doctor to you. All of it is U
 |---|---|---|
 | `GET /api/patients` returns **every** patient, no limit | `PatientController.java:47` | 4 |
 | A **disabled account's token still works** against appointment-service until it expires (up to 60 min) — no users table to check `enabled` | `appointment-service/.../security/JwtAuthFilter.java` | 6 |
-| appointment-service has **no tests** (only the generated empty context test) | `appointment-service/src/test/` | 3 |
-| appointment-service is **not containerised** — no Dockerfile, not in `docker-compose.yml` | `appointment-service/` | 1 |
-| Nothing checks that an appointment's `patient_id` / `doctor_id` exist (different database, no FK) | `AppointmentService.java` | 4 |
+| Server does not reject **disabled doctors** or **overlapping double-bookings** on appointment create/update | `AppointmentService.java` | 4 |
 | No limit on login attempts | `/api/auth/login` | 6 |
 | Can't log a user out before their token expires | `JwtService` | 6 |
 | Two people editing one patient — last save silently wins | `Patient.java` | 4 |

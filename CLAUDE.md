@@ -22,13 +22,13 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
   - `src/main/resources/db/migration/` — Flyway migrations V1..
   - `security/` — `JwtService` (verify only), `JwtAuthFilter` and `CurrentUser`; `config/SecurityConfig` — verifies the SAME JWTs patient-service issues using the shared `JWT_SECRET`, with no users table and no call to patient-service; identity, role and doctor profile id come from the token's `subject`, `role` and `doctorId` claims
   - roles here: any logged-in staff may READ every appointment; a DOCTOR may only MODIFY their own (update, status change, and booking only for themselves — `doctorId` must match their own), a DOCTOR whose token carries no `doctorId` is denied; only ADMIN may delete; `/actuator/health`, `/actuator/info` and CORS preflight are open
-  - `Dockerfile` exists; no tests yet — a later step
+  - `Dockerfile`, `.dockerignore` — two-stage Alpine build running as non-root user `spring`; tests run with `./mvnw test` (Testcontainers, needs Docker; Feign clients mocked)
 - `frontend/` — React 18 + TypeScript + Vite, port 5173 (`src/api`, `src/auth`, `src/pages`, `src/components`). Calls the API gateway on `http://localhost:8080` (`VITE_API_BASE_URL`) as its single backend entry point.
   - `Dockerfile`, `nginx.conf`, `.dockerignore` — two-stage image: Node builds static files, nginx serves them (no Node at runtime)
-- `docker-compose.yml` — `patient-db` and `appointment-db` (Postgres 16), `patient-service`, `frontend`, on a private `careconnect` network with healthchecks (no `appointment-service` container yet)
+- `docker-compose.yml` — full 7-container stack (`patient-db`, `appointment-db`, `eureka-server`, `patient-service`, `appointment-service`, `api-getway`, `frontend`) on a private `careconnect` network with healthchecks and `EUREKA_SERVICE_URL=http://eureka-server:8761/eureka/`
 - `scripts/db.ps1` — run psql inside the Postgres container (`-c "SQL"` for one query)
-- `api-getway/` — Spring Cloud Gateway, port 8080 (note: the directory name is misspelled). Explicit routes send `/api/auth|patients|doctors|users|audit-logs/**` to patient-service and `/api/appointments/**` to appointment-service by service id (`lb://`), resolved through Eureka. Handles browser CORS (`APP_CORS_ALLOWED_ORIGINS`) and deduplicates `Access-Control-Allow-Origin` headers from downstream services. Discovery locator stays on as well, so every service is also reachable at `/{service-id}/**`. Serves one aggregated Swagger UI at `/swagger-ui.html` listing both services, and `/actuator/health` for its own health.
-- `eureka-server/` — Netflix Eureka service registry, port 8761. Every other service registers with it; the gateway resolves `lb://` names from it.
+- `api-getway/` — Spring Cloud Gateway, port 8080 (note: the directory name is misspelled). Explicit routes send `/api/auth|patients|doctors|users|audit-logs/**` to patient-service and `/api/appointments/**` to appointment-service by service id (`lb://`), resolved through Eureka. Handles browser CORS (`APP_CORS_ALLOWED_ORIGINS`) and deduplicates `Access-Control-Allow-Origin` headers from downstream services. Discovery locator stays on as well, so every service is also reachable at `/{service-id}/**`. Serves one aggregated Swagger UI at `/swagger-ui.html` listing both services, and `/actuator/health` for its own health. Includes `Dockerfile` and `.dockerignore`.
+- `eureka-server/` — Netflix Eureka service registry, port 8761 (`/actuator/health`, `Dockerfile`, `.dockerignore`). Every other service registers with it (`EUREKA_SERVICE_URL`, defaulting to `http://localhost:8761/eureka/` on the host); the gateway and OpenFeign clients resolve `lb://` names from it.
 - `bruno/` — Bruno API collection (plain-text `.bru` files, version controlled): one folder per area, every request goes through the gateway, `Auth/Login` saves the JWT into the `token` variable and every other request inherits it. `npm run api:test` runs the whole collection headlessly with the `bru` CLI and exits non-zero on a failed assertion; see `bruno/README.md`
 - `docs/production-notes.md` — plain-English notes on the production-readiness work, and the list of known problems still to fix
 
@@ -37,13 +37,13 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
 Two ways to run it.
 
 **Everything in Docker** (closest to production):
-- `docker compose up --build` - database, API and frontend. Frontend http://localhost:5173, API http://localhost:8081.
-- `docker compose down` stops it; `docker compose down -v` also DELETES the database volume.
-- `docker compose logs -f patient-service` follows one service.
+- `docker compose up --build` - starts both databases, `eureka-server` (`:8761`), `patient-service` (`:8081`), `appointment-service` (`:8082`), `api-getway` (`:8080`) and `frontend` (`:5173`).
+- `docker compose down` stops it; `docker compose down -v` also DELETES the database volumes.
+- `docker compose logs -f api-getway` follows one service.
 - Rebuild after changing `VITE_API_BASE_URL`: `docker compose build frontend` (Vite bakes it in at build time).
 
 **Database in Docker, app on the host** (faster inner loop):
-- Database only: `docker compose up -d patient-db`
+- Databases only: `docker compose up -d patient-db appointment-db`
 - Backend: `cd patient-service && ./mvnw spring-boot:run`; compile check: `./mvnw -q -DskipTests compile`; tests: `./mvnw test` (needs Docker for Testcontainers)
 - Frontend: `cd frontend && npm install && npm run dev`; type check and build: `npm run build`
 

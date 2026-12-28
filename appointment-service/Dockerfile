@@ -1,23 +1,25 @@
-# Stage 1: Build the Spring Boot application
-FROM maven:3.9.9-eclipse-temurin-21 AS build
+# syntax=docker/dockerfile:1
 
+FROM eclipse-temurin:21-jdk-alpine AS build
+WORKDIR /build
+
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml ./
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw && ./mvnw -B dependency:go-offline
+
+COPY src/ src/
+RUN ./mvnw -B -DskipTests package
+
+FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
 
-# Copy Maven configuration and source code
-COPY pom.xml .
-COPY src ./src
+RUN addgroup -S spring && adduser -S spring -G spring
+COPY --from=build --chown=spring:spring /build/target/*.jar app.jar
 
-# Build the executable JAR
-RUN mvn clean package -DskipTests
-
-
-# Stage 2: Run the application
-FROM eclipse-temurin:21-jre
-
-WORKDIR /app
-
-COPY --from=build /app/target/*.jar app.jar
-
+USER spring
 EXPOSE 8082
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", \
+    "-XX:MaxRAMPercentage=75.0", \
+    "-XX:+ExitOnOutOfMemoryError", \
+    "-jar", "app.jar"]
