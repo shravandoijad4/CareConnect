@@ -17,11 +17,6 @@ body:json {
   }
 }
 
-vars:pre-request {
-  adminEmail: admin@gmail.com
-  adminPassword: admin123
-}
-
 script:post-response {
   if (res.getStatus() === 200) {
     bru.setEnvVar("token", res.getBody().token);

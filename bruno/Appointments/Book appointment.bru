@@ -18,12 +18,6 @@ body:json {
   }
 }
 
-vars:pre-request {
-  doctorId: 4
-  doctorName: shravan
-  nextSlot: 11
-}
-
 script:pre-request {
   const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
   bru.setVar("nextSlot", new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19));
