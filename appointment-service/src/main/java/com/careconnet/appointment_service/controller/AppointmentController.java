@@ -2,8 +2,6 @@ package com.careconnet.appointment_service.controller;
 
 import java.util.List;
 
-import com.careconnet.appointment_service.client.PatientClient;
-import com.careconnet.appointment_service.dto.PatientResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -38,14 +36,6 @@ import jakarta.validation.Valid;
 public class AppointmentController {
 
     private final AppointmentService appointmentService;
-    private final PatientClient patientClient;
-
-
-
-    @GetMapping("/test-patient/{id}")
-    public PatientResponse testPatient(@PathVariable Long id) {
-        return patientClient.getPatientById(id);
-    }
 
     @Operation(summary = "Book an appointment",
             description = "patientName and doctorName are stored as a snapshot taken now, so a later rename "

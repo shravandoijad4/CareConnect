@@ -7,7 +7,7 @@ spring:
   config:
     import: optional:file:./.env[.properties],optional:file:../.env[.properties]
   autoconfigure:
-    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
 
   datasource:
     url: jdbc:postgresql://${APPOINTMENT_DB_HOST:localhost}:${APPOINTMENT_DB_PORT:5433}/${APPOINTMENT_DB_NAME:appointment_db}

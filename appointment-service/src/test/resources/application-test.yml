@@ -1,0 +1,18 @@
+spring:
+  config:
+    import: ""
+  datasource:
+    password: test
+  cloud:
+    discovery:
+      enabled: false
+
+app:
+  jwt:
+    secret: test-only-secret-test-only-secret-1234567890
+
+eureka:
+  client:
+    enabled: false
+    register-with-eureka: false
+    fetch-registry: false
