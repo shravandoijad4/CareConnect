@@ -13,8 +13,13 @@ import com.careconnet.appointment_service.exception.AppointmentAccessDeniedExcep
 import com.careconnet.appointment_service.exception.AppointmentNotFoundException;
 import com.careconnet.appointment_service.repository.AppointmentRepository;
 import com.careconnet.appointment_service.security.CurrentUser;
+import com.careconnet.appointment_service.client.DoctorClient;
 import com.careconnet.appointment_service.client.PatientClient;
+import com.careconnet.appointment_service.dto.DoctorResponse;
 import com.careconnet.appointment_service.dto.PatientResponse;
+import com.careconnet.appointment_service.exception.UpstreamException;
+
+import feign.FeignException;
 
 
 @Service
@@ -23,18 +28,36 @@ public class AppointmentService {
 
     private final AppointmentRepository appointmentRepository;
     private final PatientClient patientClient;
+    private final DoctorClient doctorClient;
+
     public AppointmentService(AppointmentRepository appointmentRepository,
-                              PatientClient patientClient) {
+                              PatientClient patientClient,
+                              DoctorClient doctorClient) {
         this.appointmentRepository = appointmentRepository;
         this.patientClient = patientClient;
+        this.doctorClient = doctorClient;
     }
 
-    private AppointmentResponse toResponse(Appointment appointment) {
+    private String patientName(Long patientId) {
+        try {
+            PatientResponse patient = patientClient.getPatientById(patientId);
+            return patient.firstName() + " " + patient.lastName();
+        } catch (FeignException.NotFound e) {
+            throw UpstreamException.notFound("patient", patientId);
+        } catch (FeignException e) {
+            throw UpstreamException.unavailable("patient");
+        }
+    }
 
-        PatientResponse patient =
-                patientClient.getPatientById(appointment.getPatientId());
-
-        return AppointmentResponse.from(appointment, patient);
+    private String doctorName(Long doctorId) {
+        try {
+            DoctorResponse doctor = doctorClient.getDoctorById(doctorId);
+            return doctor.fullName();
+        } catch (FeignException.NotFound e) {
+            throw UpstreamException.notFound("doctor", doctorId);
+        } catch (FeignException e) {
+            throw UpstreamException.unavailable("doctor");
+        }
     }
 
     /**
@@ -53,54 +76,40 @@ public class AppointmentService {
             throw AppointmentAccessDeniedException.notYourself();
         }
 
-        // 1. Fetch patient details from Patient Service
-        PatientResponse patient =
-                patientClient.getPatientById(request.getPatientId());
-
-        // 2. Create appointment
         Appointment appointment = new Appointment();
 
-        appointment.setPatientId(patient.id());
+        appointment.setPatientId(request.getPatientId());
         appointment.setDoctorId(request.getDoctorId());
-
-        // 3. Use patient name returned by Patient Service
-        appointment.setPatientName(
-                patient.firstName() + " " + patient.lastName()
-        );
-
-        appointment.setDoctorName(request.getDoctorName());
+        appointment.setPatientName(patientName(request.getPatientId()));
+        appointment.setDoctorName(doctorName(request.getDoctorId()));
         appointment.setAppointmentDateTime(request.getAppointmentDateTime());
         appointment.setStatus(AppointmentStatus.SCHEDULED);
 
-        // 4. Save appointment
-        Appointment saved = appointmentRepository.save(appointment);
-
-        // 5. Return appointment response
-        return AppointmentResponse.from(saved, patient);
+        return AppointmentResponse.from(appointmentRepository.save(appointment));
     }
 
     public List<AppointmentResponse> getAllAppointments() {
         return appointmentRepository.findAll()
                 .stream()
-                .map(this::toResponse)
+                .map(AppointmentResponse::from)
                 .toList();
     }
 
     public AppointmentResponse findById(Long id) {
-        return toResponse(getEntity(id));
+        return AppointmentResponse.from(getEntity(id));
     }
 
     public List<AppointmentResponse> findByPatientId(Long patientId) {
         return appointmentRepository.findByPatientId(patientId)
                 .stream()
-                .map(this::toResponse)
+                .map(AppointmentResponse::from)
                 .toList();
     }
 
     public List<AppointmentResponse> findByDoctorId(Long doctorId) {
         return appointmentRepository.findByDoctorId(doctorId)
                 .stream()
-                .map(this::toResponse)
+                .map(AppointmentResponse::from)
                 .toList();
     }
 
@@ -111,21 +120,13 @@ public class AppointmentService {
 
         requireOwnership(existing);
 
-        // Fetch updated patient details
-        PatientResponse patient =
-                patientClient.getPatientById(request.getPatientId());
-
-        existing.setPatientId(patient.id());
+        existing.setPatientId(request.getPatientId());
         existing.setDoctorId(request.getDoctorId());
-
-        existing.setPatientName(
-                patient.firstName() + " " + patient.lastName()
-        );
-
-        existing.setDoctorName(request.getDoctorName());
+        existing.setPatientName(patientName(request.getPatientId()));
+        existing.setDoctorName(doctorName(request.getDoctorId()));
         existing.setAppointmentDateTime(request.getAppointmentDateTime());
 
-        return AppointmentResponse.from(existing, patient);
+        return AppointmentResponse.from(existing);
     }
     @Transactional
     public AppointmentResponse changeStatus(Long id, AppointmentStatus status) {

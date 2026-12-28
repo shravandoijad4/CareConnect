@@ -97,6 +97,15 @@ public class GlobalExceptionHandler {
      * Spring's ErrorResponse and already carry the right status - keep it rather than
      * flattening everything to 500. Only genuinely unexpected failures are logged as errors.
      */
+    @ExceptionHandler(UpstreamException.class)
+    public ResponseEntity<ErrorResponse> handleUpstream(
+            UpstreamException ex, HttpServletRequest request) {
+        log.warn("Upstream lookup failed: {}", ex.getMessage());
+        return ResponseEntity.status(ex.getStatus())
+                .body(ErrorResponse.of(ex.getStatus().value(),
+                        reasonPhrase(ex.getStatus()), ex.getMessage(), request.getRequestURI()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneralException(
             Exception ex,

@@ -189,8 +189,6 @@ function BookingForm({
       await createAppointment({
         patientId: patient.id,
         doctorId: doctor.id,
-        patientName: patientLabel(patient),
-        doctorName: doctor.fullName,
         appointmentDateTime: when.length === 16 ? `${when}:00` : when,
       });
       await onSaved();

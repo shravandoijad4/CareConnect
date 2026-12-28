@@ -41,6 +41,22 @@ grep -E "^(ADMIN_EMAIL|ADMIN_PASSWORD)=" ../.env > .env
 
 Run **List patients** and **List doctors** once to fill the ids the appointment requests need.
 
+## Folder order and what runs automatically
+
+Folders run in `seq` order: **Auth → Patients → Doctors → Appointments → Audit → Cleanup → Health**.
+Login must go first because every later request needs its token, and `Cleanup` must go last because
+appointment-service calls patient-service to resolve the patient name — delete the patient first and
+booking fails.
+
+`Manual/` is deliberately left out of `npm run api:test`. It holds requests that create accounts,
+disable a doctor, or only make sense when logged in as a doctor. Run those by hand in the app.
+
+The suite is repeatable: `Create patient` generates a unique email each run and `Cleanup` deletes
+what it created, so it can run as often as you like without piling up rows.
+
+Only `Create patient` and `Book appointment` set the ids that the delete steps use. The list requests
+deliberately do **not**, so a failed create can never arm a delete against a row that was already there.
+
 ## Health checks
 
 `Health/` uses the gateway's discovery-locator paths (`/patient-service/actuator/health`), because

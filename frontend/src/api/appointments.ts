@@ -6,13 +6,13 @@ export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 export interface CreateAppointmentRequest {
   patientId: number;
   doctorId: number;
-  patientName: string;
-  doctorName: string;
   appointmentDateTime: string;
 }
 
 export interface Appointment extends CreateAppointmentRequest {
   id: number;
+  patientName: string;
+  doctorName: string;
   status: AppointmentStatus;
 }
 

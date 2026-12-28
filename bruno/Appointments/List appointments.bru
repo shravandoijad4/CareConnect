@@ -10,8 +10,3 @@ get {
   auth: inherit
 }
 
-script:post-response {
-  if (res.getStatus() === 200 && res.getBody().length > 0) {
-    bru.setEnvVar("appointmentId", res.getBody()[0].id);
-  }
-}

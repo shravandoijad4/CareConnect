@@ -14,12 +14,16 @@ body:json {
   {
     "firstName": "Asha",
     "lastName": "Patil",
-    "email": "asha.patil@example.com",
+    "email": "{{runEmail}}",
     "phone": "9876543210",
     "dateOfBirth": "1991-04-17",
     "gender": "FEMALE",
     "bloodGroup": "O+"
   }
+}
+
+script:pre-request {
+  bru.setVar("runEmail", "apitest." + Date.now() + "@careconnect.local");
 }
 
 script:post-response {

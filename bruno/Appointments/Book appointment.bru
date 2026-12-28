@@ -14,7 +14,6 @@ body:json {
   {
     "patientId": {{patientId}},
     "doctorId": {{doctorId}},
-    "doctorName": "{{doctorName}}",
     "appointmentDateTime": "{{nextSlot}}"
   }
 }
@@ -26,8 +25,8 @@ vars:pre-request {
 }
 
 script:pre-request {
-  const inAnHour = new Date(Date.now() + 60 * 60 * 1000);
-  bru.setVar("nextSlot", inAnHour.toISOString().slice(0, 19));
+  const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  bru.setVar("nextSlot", new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19));
 }
 
 script:post-response {

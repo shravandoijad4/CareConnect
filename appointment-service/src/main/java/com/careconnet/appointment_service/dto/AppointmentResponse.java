@@ -26,21 +26,4 @@ public record AppointmentResponse(
                 appointment.getStatus()
         );
     }
-
-    public static AppointmentResponse from(
-            Appointment appointment,
-            PatientResponse patient) {
-
-        String patientName = patient.firstName() + " " + patient.lastName();
-
-        return new AppointmentResponse(
-                appointment.getId(),
-                appointment.getPatientId(),
-                appointment.getDoctorId(),
-                patientName,
-                appointment.getDoctorName(),
-                appointment.getAppointmentDateTime(),
-                appointment.getStatus()
-        );
-    }
 }
