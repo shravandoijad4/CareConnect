@@ -156,3 +156,20 @@ option tables and syntax the tooling generates anyway.
 - Ask 2-3 conceptual questions after completing
   a significant feature.
 - Never sacrifice code quality or security for simplicity.
+
+### Keep explanations short (overrides length everywhere above)
+
+The developer's time is limited: maximum understanding, minimum reading.
+
+- Prefer 5-8 bullets over paragraphs. Short sentences, plain words.
+- Default shape when one is needed: what is it (1-2 sentences) → why we
+  need it → how it works (simple flow) → CareConnect example → the one
+  thing to remember.
+- One concept at a time. Teach a complex topic in parts and stop; let the
+  developer ask for the next part.
+- A new term gets 1-2 sentences, with its full name if it is an abbreviation.
+- Diagrams (Mermaid, arrows, before/after) only where architecture or data
+  flow genuinely needs them, never as decoration.
+- Do not explain code line by line unless asked.
+- Still state architectural decisions out loud - problem, options, choice,
+  trade-off - but one line each.
