@@ -10,3 +10,43 @@ get {
   auth: inherit
 }
 
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("listTotalElements", res.getBody().totalElements);
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("returns a page envelope, not a bare array", function () {
+    const body = res.getBody();
+    expect(body).to.be.an("object");
+    expect(body.content).to.be.an("array");
+  });
+
+  test("carries the page metadata the UI pages with", function () {
+    const body = res.getBody();
+    expect(body.page).to.be.a("number");
+    expect(body.size).to.be.a("number");
+    expect(body.totalElements).to.be.a("number");
+    expect(body.totalPages).to.be.a("number");
+    expect(body.first).to.be.a("boolean");
+    expect(body.last).to.be.a("boolean");
+  });
+
+  test("defaults to 20 rows and never returns more than it says", function () {
+    const body = res.getBody();
+    expect(body.size).to.equal(20);
+    expect(body.content.length).to.be.at.most(body.size);
+    expect(body.content.length).to.be.at.most(body.totalElements);
+  });
+
+  test("never exposes a password hash", function () {
+    for (const patient of res.getBody().content) {
+      expect(patient.passwordHash).to.equal(undefined);
+    }
+  });
+}

@@ -1,0 +1,43 @@
+meta {
+  name: List patients page two
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{gatewayUrl}}/api/patients?page=1&size=5&sort=lastName,asc
+  body: none
+  auth: inherit
+}
+
+params:query {
+  page: 1
+  size: 5
+  sort: lastName,asc
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("echoes the page and size that were asked for", function () {
+    const body = res.getBody();
+    expect(body.page).to.equal(1);
+    expect(body.size).to.equal(5);
+  });
+
+  test("page two is not the first page", function () {
+    expect(res.getBody().first).to.equal(false);
+  });
+
+  test("returns at most the page size", function () {
+    const body = res.getBody();
+    expect(body.content.length).to.be.at.most(5);
+  });
+
+  test("ids within a page are unique", function () {
+    const ids = res.getBody().content.map((p) => p.id);
+    expect(new Set(ids).size).to.equal(ids.length);
+  });
+}

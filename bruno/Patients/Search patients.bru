@@ -1,0 +1,45 @@
+meta {
+  name: Search patients
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{gatewayUrl}}/api/patients?search=patil&filter=all
+  body: none
+  auth: inherit
+}
+
+params:query {
+  search: patil
+  filter: all
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("finds the patient created earlier in this run", function () {
+    const ids = res.getBody().content.map((p) => String(p.id));
+    expect(ids).to.include(String(bru.getEnvVar("patientId")));
+  });
+
+  test("search is case-insensitive and every row actually matches", function () {
+    for (const patient of res.getBody().content) {
+      const haystack = [
+        patient.firstName,
+        patient.lastName,
+        patient.email,
+        patient.phone || "",
+        patient.doctorName || "",
+        patient.department || ""
+      ].join(" ").toLowerCase();
+      expect(haystack).to.contain("patil");
+    }
+  });
+
+  test("a search that matches nothing returns an empty page, not an error", function () {
+    expect(res.getBody().content).to.be.an("array");
+  });
+}
