@@ -12,15 +12,14 @@ import {
 } from '../api/appointments';
 import { ApiError } from '../api/client';
 import { listDoctors, type Doctor } from '../api/doctors';
-import { listPatients, type Patient } from '../api/patients';
+import { patientStats } from '../api/patients';
 import { useAuth } from '../auth/AuthContext';
 import Modal from '../components/Modal';
+import PatientPicker from '../components/PatientPicker';
 import { useToast } from '../components/Toast';
 
 type StatusFilter = 'ALL' | AppointmentStatus;
 type ScopeFilter = 'all' | 'mine';
-
-const patientLabel = (p: Patient) => `${p.firstName} ${p.lastName}`;
 
 function toLocalInputValue(iso: string): string {
   const d = new Date(iso);
@@ -54,7 +53,7 @@ export default function AppointmentsPage() {
   const toast = useToast();
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [patients, setPatients] = useState<Patient[]>([]);
+  const [patientTotal, setPatientTotal] = useState(0);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -71,10 +70,10 @@ export default function AppointmentsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [a, p, d] = await Promise.all([listAppointments(), listPatients(), listDoctors()]);
+      const [a, d, s] = await Promise.all([listAppointments(), listDoctors(), patientStats()]);
       setAppointments(a);
-      setPatients(p);
       setDoctors(d);
+      setPatientTotal(s.total);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load appointments');
     } finally {
@@ -88,7 +87,7 @@ export default function AppointmentsPage() {
 
   const ownDoctor = isAdmin ? null : doctors.find((d) => d.id === doctorId) ?? null;
   const activeDoctors = useMemo(() => doctors.filter((d) => d.enabled), [doctors]);
-  const canBook = patients.length > 0 && (isAdmin ? activeDoctors.length > 0 : ownDoctor !== null);
+  const canBook = patientTotal > 0 && (isAdmin ? activeDoctors.length > 0 : ownDoctor !== null);
   const canModify = (a: Appointment) => isAdmin || (doctorId !== null && a.doctorId === doctorId);
 
   const counts = useMemo(() => {
@@ -207,13 +206,13 @@ export default function AppointmentsPage() {
         </button>
       </div>
 
-      {!loading && !error && (!patients.length || !doctors.length) && (
+      {!loading && !error && (patientTotal === 0 || !doctors.length) && (
         <div className="banner warn">
           <span>At least one patient and one active doctor are required before booking a new appointment.</span>
         </div>
       )}
 
-      {!loading && !error && !isAdmin && patients.length > 0 && doctors.length > 0 && !ownDoctor && (
+      {!loading && !error && !isAdmin && patientTotal > 0 && doctors.length > 0 && !ownDoctor && (
         <div className="banner info">
           <span>Your account has no linked doctor profile yet, so you have read-only access to the schedule.</span>
         </div>
@@ -428,7 +427,6 @@ export default function AppointmentsPage() {
         >
           <AppointmentForm
             existing={editing}
-            patients={patients}
             doctors={doctors}
             lockedDoctorId={ownDoctor?.id ?? null}
             onCancel={closeForm}
@@ -468,14 +466,12 @@ export default function AppointmentsPage() {
 
 function AppointmentForm({
   existing,
-  patients,
   doctors,
   lockedDoctorId,
   onCancel,
   onSaved,
 }: {
   existing: Appointment | null;
-  patients: Patient[];
   doctors: Doctor[];
   lockedDoctorId: number | null;
   onCancel: () => void;
@@ -486,7 +482,8 @@ function AppointmentForm({
     return doctors.filter((d) => d.enabled || d.id === existing?.doctorId);
   }, [doctors, lockedDoctorId, existing]);
 
-  const [patientId, setPatientId] = useState<number>(existing?.patientId ?? patients[0]?.id ?? 0);
+  const [patientId, setPatientId] = useState<number>(existing?.patientId ?? 0);
+  const [patientName, setPatientName] = useState<string>(existing?.patientName ?? '');
   const [doctorId, setDoctorId] = useState<number>(
     existing?.doctorId ?? lockedDoctorId ?? selectableDoctors[0]?.id ?? 0,
   );
@@ -544,22 +541,25 @@ function AppointmentForm({
       )}
 
       <div className="grid">
-        <label className="field full">
+        <div className="field full">
           <span className="field-label">
             Patient<span className="req">*</span>
           </span>
-          <select value={patientId} onChange={(e) => setPatientId(Number(e.target.value))}>
-            {existing && !patients.some((p) => p.id === existing.patientId) && (
-              <option value={existing.patientId}>{existing.patientName}</option>
-            )}
-            {patients.map((p) => (
-              <option key={p.id} value={p.id}>
-                {patientLabel(p)} ({p.email})
-              </option>
-            ))}
-          </select>
+          <PatientPicker
+            selectedId={patientId}
+            selectedName={patientName}
+            disabled={saving}
+            onSelect={(id, name) => {
+              setPatientId(id);
+              setPatientName(name);
+            }}
+            onClear={() => {
+              setPatientId(0);
+              setPatientName('');
+            }}
+          />
           {fieldErrors.patientId && <small className="err">{fieldErrors.patientId}</small>}
-        </label>
+        </div>
 
         <label className="field full">
           <span className="field-label">

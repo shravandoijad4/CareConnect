@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   claimPatient,
   createPatient,
   deletePatient,
   listPatients,
+  patientStats,
   updatePatient,
+  type PageResponse,
   type Patient,
+  type PatientFilter,
   type PatientRequest,
+  type PatientStats,
 } from '../api/patients';
 import { useAuth } from '../auth/AuthContext';
 import { initials } from '../App';
@@ -14,7 +18,14 @@ import Modal from '../components/Modal';
 import PatientForm from '../components/PatientForm';
 import { useToast } from '../components/Toast';
 
-type FilterMode = 'all' | 'assigned' | 'unassigned' | 'mine';
+const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
+
+interface Query {
+  page: number;
+  search: string;
+  filter: PatientFilter;
+}
 
 function ageFromDob(dob: string): number | null {
   const birth = new Date(dob);
@@ -30,11 +41,12 @@ export default function PatientsPage() {
   const { isAdmin, doctorId } = useAuth();
   const toast = useToast();
 
-  const [patients, setPatients] = useState<Patient[]>([]);
+  const [result, setResult] = useState<PageResponse<Patient> | null>(null);
+  const [stats, setStats] = useState<PatientStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<FilterMode>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [query, setQuery] = useState<Query>({ page: 0, search: '', filter: 'all' });
   const [editing, setEditing] = useState<Patient | null>(null);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Patient | null>(null);
@@ -42,15 +54,47 @@ export default function PatientsPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<number | null>(null);
 
+  const latestRequest = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next = searchInput.trim();
+      setQuery((q) => (q.search === next ? q : { ...q, search: next, page: 0 }));
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
   const load = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setError(null);
     try {
-      setPatients(await listPatients());
+      const page = await listPatients({
+        page: query.page,
+        size: PAGE_SIZE,
+        search: query.search,
+        filter: query.filter,
+      });
+      if (requestId !== latestRequest.current) return;
+      const lastPage = Math.max(page.totalPages - 1, 0);
+      if (page.content.length === 0 && page.page > 0 && page.page !== lastPage) {
+        setQuery((q) => ({ ...q, page: lastPage }));
+        return;
+      }
+      setResult(page);
     } catch (e) {
+      if (requestId !== latestRequest.current) return;
       setError(e instanceof Error ? e.message : 'Failed to load patients');
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
+    }
+  }, [query]);
+
+  const loadStats = useCallback(async () => {
+    try {
+      setStats(await patientStats());
+    } catch {
+      setStats(null);
     }
   }, []);
 
@@ -58,34 +102,21 @@ export default function PatientsPage() {
     void load();
   }, [load]);
 
-  const counts = useMemo(() => {
-    const assigned = patients.filter((p) => p.doctorId !== null).length;
-    const unassigned = patients.length - assigned;
-    const mine = doctorId != null ? patients.filter((p) => p.doctorId === doctorId).length : 0;
-    return { total: patients.length, assigned, unassigned, mine };
-  }, [patients, doctorId]);
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return patients.filter((p) => {
-      if (filter === 'assigned' && p.doctorId === null) return false;
-      if (filter === 'unassigned' && p.doctorId !== null) return false;
-      if (filter === 'mine' && p.doctorId !== doctorId) return false;
-      if (!q) return true;
-      return [
-        `#${p.id}`,
-        p.firstName,
-        p.lastName,
-        `${p.firstName} ${p.lastName}`,
-        p.email,
-        p.phone ?? '',
-        p.bloodGroup,
-        p.gender,
-        p.doctorName ?? '',
-        p.department ?? '',
-      ].some((v) => v.toLowerCase().includes(q));
-    });
-  }, [patients, search, filter, doctorId]);
+  const reload = useCallback(async () => {
+    await Promise.all([load(), loadStats()]);
+  }, [load, loadStats]);
+
+  const selectFilter = (filter: PatientFilter) => setQuery((q) => ({ ...q, filter, page: 0 }));
+  const goToPage = (page: number) => setQuery((q) => ({ ...q, page }));
+
+  const resetFilters = () => {
+    setSearchInput('');
+    setQuery({ page: 0, search: '', filter: 'all' });
+  };
 
   async function save(req: PatientRequest) {
     if (editing) {
@@ -97,7 +128,7 @@ export default function PatientsPage() {
     }
     setEditing(null);
     setAdding(false);
-    await load();
+    await reload();
   }
 
   async function confirmDelete() {
@@ -109,7 +140,7 @@ export default function PatientsPage() {
       setDeleting(null);
       setDeleteError(null);
       toast.success(`Deleted ${name}`);
-      await load();
+      await reload();
     } catch (e) {
       setDeleteError(e instanceof Error ? e.message : 'Delete failed');
     } finally {
@@ -127,13 +158,18 @@ export default function PatientsPage() {
     } finally {
       setClaimingId(null);
     }
-    await load();
+    await reload();
   }
 
   const closeForm = () => {
     setAdding(false);
     setEditing(null);
   };
+
+  const rows = result?.content ?? [];
+  const narrowed = query.search !== '' || query.filter !== 'all';
+  const noPatientsAtAll = stats ? stats.total === 0 : !narrowed;
+  const count = (n: number | undefined) => (n === undefined ? '…' : n);
 
   return (
     <section>
@@ -147,7 +183,7 @@ export default function PatientsPage() {
           </p>
         </div>
         <div className="header-actions">
-          <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
+          <button type="button" className="btn" onClick={() => void reload()} disabled={loading}>
             ↻ Refresh
           </button>
           <button type="button" className="btn primary" onClick={() => setAdding(true)}>
@@ -159,45 +195,47 @@ export default function PatientsPage() {
       <div className="stats-grid">
         <button
           type="button"
-          className={`stat-card ${filter === 'all' ? 'active' : ''}`}
-          onClick={() => setFilter('all')}
+          className={`stat-card ${query.filter === 'all' ? 'active' : ''}`}
+          onClick={() => selectFilter('all')}
         >
           <span className="stat-label">Visible patients</span>
-          <span className="stat-value">{counts.total}</span>
+          <span className="stat-value">{count(stats?.total)}</span>
           <span className="stat-meta">{isAdmin ? 'Across entire clinic' : 'Assigned to you + unassigned'}</span>
         </button>
 
         {!isAdmin && doctorId !== null ? (
           <button
             type="button"
-            className={`stat-card ${filter === 'mine' ? 'active' : ''}`}
-            onClick={() => setFilter('mine')}
+            className={`stat-card ${query.filter === 'mine' ? 'active' : ''}`}
+            onClick={() => selectFilter('mine')}
           >
             <span className="stat-label">My patients</span>
-            <span className="stat-value accent">{counts.mine}</span>
+            <span className="stat-value accent">{count(stats?.mine)}</span>
             <span className="stat-meta">Currently under your care</span>
           </button>
         ) : (
           <button
             type="button"
-            className={`stat-card ${filter === 'assigned' ? 'active' : ''}`}
-            onClick={() => setFilter('assigned')}
+            className={`stat-card ${query.filter === 'assigned' ? 'active' : ''}`}
+            onClick={() => selectFilter('assigned')}
           >
             <span className="stat-label">Assigned</span>
-            <span className="stat-value ok">{counts.assigned}</span>
+            <span className="stat-value ok">{count(stats?.assigned)}</span>
             <span className="stat-meta">Matched with a primary doctor</span>
           </button>
         )}
 
         <button
           type="button"
-          className={`stat-card ${filter === 'unassigned' ? 'active' : ''}`}
-          onClick={() => setFilter('unassigned')}
+          className={`stat-card ${query.filter === 'unassigned' ? 'active' : ''}`}
+          onClick={() => selectFilter('unassigned')}
         >
           <span className="stat-label">Unassigned</span>
-          <span className={`stat-value ${counts.unassigned > 0 ? 'warn' : ''}`}>{counts.unassigned}</span>
+          <span className={`stat-value ${stats && stats.unassigned > 0 ? 'warn' : ''}`}>
+            {count(stats?.unassigned)}
+          </span>
           <span className="stat-meta">
-            {counts.unassigned > 0 ? 'Awaiting doctor assignment' : 'All patients assigned'}
+            {stats && stats.unassigned > 0 ? 'Awaiting doctor assignment' : 'All patients assigned'}
           </span>
         </button>
       </div>
@@ -210,12 +248,12 @@ export default function PatientsPage() {
           </svg>
           <input
             type="search"
-            placeholder="Search name, email, phone, blood group, doctor…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search name, email, phone, doctor, department…"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
           />
-          {search && (
-            <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setSearch('')}>
+          {searchInput && (
+            <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setSearchInput('')}>
               ×
             </button>
           )}
@@ -224,35 +262,35 @@ export default function PatientsPage() {
         <div className="filter-group">
           <button
             type="button"
-            className={`pill-btn ${filter === 'all' ? 'active' : ''}`}
-            onClick={() => setFilter('all')}
+            className={`pill-btn ${query.filter === 'all' ? 'active' : ''}`}
+            onClick={() => selectFilter('all')}
           >
-            All ({counts.total})
+            All ({count(stats?.total)})
           </button>
           {!isAdmin && doctorId !== null && (
             <button
               type="button"
-              className={`pill-btn ${filter === 'mine' ? 'active' : ''}`}
-              onClick={() => setFilter('mine')}
+              className={`pill-btn ${query.filter === 'mine' ? 'active' : ''}`}
+              onClick={() => selectFilter('mine')}
             >
-              My patients ({counts.mine})
+              My patients ({count(stats?.mine)})
             </button>
           )}
           {isAdmin && (
             <button
               type="button"
-              className={`pill-btn ${filter === 'assigned' ? 'active' : ''}`}
-              onClick={() => setFilter('assigned')}
+              className={`pill-btn ${query.filter === 'assigned' ? 'active' : ''}`}
+              onClick={() => selectFilter('assigned')}
             >
-              Assigned ({counts.assigned})
+              Assigned ({count(stats?.assigned)})
             </button>
           )}
           <button
             type="button"
-            className={`pill-btn ${filter === 'unassigned' ? 'active' : ''}`}
-            onClick={() => setFilter('unassigned')}
+            className={`pill-btn ${query.filter === 'unassigned' ? 'active' : ''}`}
+            onClick={() => selectFilter('unassigned')}
           >
-            Unassigned ({counts.unassigned})
+            Unassigned ({count(stats?.unassigned)})
           </button>
         </div>
       </div>
@@ -260,7 +298,7 @@ export default function PatientsPage() {
       {error && (
         <div className="banner error" role="alert">
           <span>{error}</span>
-          <button type="button" className="btn sm" onClick={() => void load()}>
+          <button type="button" className="btn sm" onClick={() => void reload()}>
             Retry
           </button>
         </div>
@@ -275,7 +313,7 @@ export default function PatientsPage() {
         </div>
       )}
 
-      {!loading && !error && filtered.length === 0 && (
+      {!loading && !error && rows.length === 0 && (
         <div className="empty-state">
           <span className="empty-icon" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -283,32 +321,27 @@ export default function PatientsPage() {
               <circle cx="9" cy="7" r="4" />
             </svg>
           </span>
-          <h3>{patients.length === 0 ? 'No patient records yet' : 'No matching patients'}</h3>
+          <h3>{noPatientsAtAll ? 'No patient records yet' : 'No patients match this search'}</h3>
           <p>
-            {patients.length === 0
+            {noPatientsAtAll
               ? 'Register your first patient to start tracking care and booking appointments.'
-              : 'Try adjusting your search query or switching the active filter.'}
+              : query.search
+                ? `No patient visible to you matches “${query.search}” with the current filter. Other patients exist — only this search came back empty.`
+                : 'No patient visible to you matches the current filter. Other patients exist — only this filter came back empty.'}
           </p>
-          {patients.length === 0 ? (
+          {noPatientsAtAll ? (
             <button type="button" className="btn primary" onClick={() => setAdding(true)}>
               + Add first patient
             </button>
           ) : (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setSearch('');
-                setFilter('all');
-              }}
-            >
+            <button type="button" className="btn" onClick={resetFilters}>
               Reset filters
             </button>
           )}
         </div>
       )}
 
-      {!loading && !error && filtered.length > 0 && (
+      {!loading && !error && rows.length > 0 && (
         <div className="table-card">
           <div className="table-wrap">
             <table>
@@ -323,7 +356,7 @@ export default function PatientsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((p) => {
+                {rows.map((p) => {
                   const age = ageFromDob(p.dateOfBirth);
                   const isMine = doctorId !== null && p.doctorId === doctorId;
                   return (
@@ -402,6 +435,34 @@ export default function PatientsPage() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {!error && result && result.totalElements > 0 && (
+        <div className="pager">
+          <span className="pager-info">
+            Page {result.page + 1} of {Math.max(result.totalPages, 1)} ·{' '}
+            {result.totalElements === 1 ? '1 patient' : `${result.totalElements} patients`}
+            {narrowed ? ' matching' : ''}
+          </span>
+          <div className="pager-actions">
+            <button
+              type="button"
+              className="btn sm"
+              disabled={loading || result.first}
+              onClick={() => goToPage(result.page - 1)}
+            >
+              ← Previous
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={loading || result.last}
+              onClick={() => goToPage(result.page + 1)}
+            >
+              Next →
+            </button>
           </div>
         </div>
       )}
