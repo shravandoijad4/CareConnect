@@ -216,10 +216,11 @@ class AppointmentApiIntegrationTest {
 
         mockMvc.perform(as(doctorToken(7L), get(URL).param("patientId", "1")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[*].patientId").value(everyItem(
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[*].patientId").value(everyItem(
                         is(1))))
-                .andExpect(jsonPath("$[0].patientName").value("Stored Patient"));
+                .andExpect(jsonPath("$.content[0].patientName").value("Stored Patient"));
 
         verify(patientClient, never()).getPatientById(any());
         verify(doctorClient, never()).getDoctorById(any());

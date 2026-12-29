@@ -1,17 +1,26 @@
 package com.careconnet.appointment_service.service;
 
-import java.util.List;
+import java.time.LocalDateTime;
+import java.util.Set;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.careconnet.appointment_service.dto.AppointmentResponse;
+import com.careconnet.appointment_service.dto.AppointmentStatsResponse;
 import com.careconnet.appointment_service.dto.CreateAppointmentRequest;
+import com.careconnet.appointment_service.dto.PageResponse;
 import com.careconnet.appointment_service.entity.Appointment;
 import com.careconnet.appointment_service.entity.AppointmentStatus;
 import com.careconnet.appointment_service.exception.AppointmentAccessDeniedException;
 import com.careconnet.appointment_service.exception.AppointmentNotFoundException;
 import com.careconnet.appointment_service.repository.AppointmentRepository;
+import com.careconnet.appointment_service.repository.AppointmentSpecifications;
 import com.careconnet.appointment_service.security.CurrentUser;
 import com.careconnet.appointment_service.client.DoctorClient;
 import com.careconnet.appointment_service.client.PatientClient;
@@ -25,6 +34,13 @@ import feign.FeignException;
 @Service
 @Transactional(readOnly = true)
 public class AppointmentService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final String DEFAULT_SORT_PROPERTY = "appointmentDateTime";
+    private static final String TIE_BREAKER_PROPERTY = "id";
+    private static final Set<String> SORTABLE_PROPERTIES = Set.of(
+            "id", "appointmentDateTime", "status",
+            "patientName", "doctorName", "patientId", "doctorId");
 
     private final AppointmentRepository appointmentRepository;
     private final PatientClient patientClient;
@@ -88,29 +104,62 @@ public class AppointmentService {
         return AppointmentResponse.from(appointmentRepository.save(appointment));
     }
 
-    public List<AppointmentResponse> getAllAppointments() {
-        return appointmentRepository.findAll()
-                .stream()
-                .map(AppointmentResponse::from)
-                .toList();
+    public PageResponse<AppointmentResponse> getAll(String search, String status,
+                                                    Long patientId, Long doctorId,
+                                                    LocalDateTime from, LocalDateTime to,
+                                                    int page, int size, String sort) {
+        Specification<Appointment> spec = Specification.allOf(
+                AppointmentSpecifications.matching(search),
+                AppointmentSpecifications.withStatus(status),
+                AppointmentSpecifications.forPatient(patientId),
+                AppointmentSpecifications.forDoctor(doctorId),
+                AppointmentSpecifications.between(effectiveFrom(from, sort), to));
+        Page<Appointment> found = appointmentRepository.findAll(spec, pageable(page, size, sort));
+        return PageResponse.from(found, AppointmentResponse::from);
+    }
+
+    public AppointmentStatsResponse stats() {
+        return appointmentRepository.stats();
     }
 
     public AppointmentResponse findById(Long id) {
         return AppointmentResponse.from(getEntity(id));
     }
 
-    public List<AppointmentResponse> findByPatientId(Long patientId) {
-        return appointmentRepository.findByPatientId(patientId)
-                .stream()
-                .map(AppointmentResponse::from)
-                .toList();
+    /**
+     * Upcoming-first default: with no from and no sort the window starts at now, so page 1 is
+     * today and the days ahead instead of the oldest history. Either parameter means the caller
+     * asked for something specific, so the implicit start is dropped.
+     */
+    private static LocalDateTime effectiveFrom(LocalDateTime from, String sort) {
+        if (from != null) {
+            return from;
+        }
+        return sort == null || sort.isBlank() ? LocalDateTime.now() : null;
     }
 
-    public List<AppointmentResponse> findByDoctorId(Long doctorId) {
-        return appointmentRepository.findByDoctorId(doctorId)
-                .stream()
-                .map(AppointmentResponse::from)
-                .toList();
+    /** Page size is clamped here, and id is appended to the sort so tied rows cannot repeat or vanish across pages. */
+    private static Pageable pageable(int page, int size, String sort) {
+        Sort requested = sortOrDefault(sort);
+        Sort stable = requested.getOrderFor(TIE_BREAKER_PROPERTY) == null
+                ? requested.and(Sort.by(Sort.Order.asc(TIE_BREAKER_PROPERTY)))
+                : requested;
+        return PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, MAX_PAGE_SIZE), stable);
+    }
+
+    private static Sort sortOrDefault(String sort) {
+        if (sort == null || sort.isBlank()) {
+            return Sort.by(Sort.Direction.ASC, DEFAULT_SORT_PROPERTY);
+        }
+        String[] parts = sort.split(",");
+        String property = parts[0].trim();
+        if (!SORTABLE_PROPERTIES.contains(property)) {
+            return Sort.by(Sort.Direction.ASC, DEFAULT_SORT_PROPERTY);
+        }
+        Sort.Direction direction = parts.length > 1 && "desc".equalsIgnoreCase(parts[1].trim())
+                ? Sort.Direction.DESC
+                : Sort.Direction.ASC;
+        return Sort.by(direction, property);
     }
 
     @Transactional
