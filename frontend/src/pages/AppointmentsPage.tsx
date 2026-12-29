@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   APPOINTMENT_STATUSES,
+  appointmentStats,
   changeAppointmentStatus,
   createAppointment,
   deleteAppointment,
   listAppointments,
   updateAppointment,
   type Appointment,
+  type AppointmentStats,
   type AppointmentStatus,
   type CreateAppointmentRequest,
+  type PageResponse,
 } from '../api/appointments';
 import { ApiError } from '../api/client';
 import { listDoctors, type Doctor } from '../api/doctors';
@@ -18,19 +21,130 @@ import Modal from '../components/Modal';
 import PatientPicker from '../components/PatientPicker';
 import { useToast } from '../components/Toast';
 
+const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
+const NEWEST_FIRST = 'appointmentDateTime,desc';
+const OLDEST_FIRST = 'appointmentDateTime,asc';
+
 type StatusFilter = 'ALL' | AppointmentStatus;
 type ScopeFilter = 'all' | 'mine';
+
+const DATE_PRESETS = [
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'today', label: 'Today' },
+  { id: 'week', label: 'Next 7 days' },
+  { id: 'past', label: 'Past' },
+  { id: 'all', label: 'All dates' },
+] as const;
+
+type DatePreset = (typeof DATE_PRESETS)[number]['id'];
+type DateWindow = DatePreset | 'custom';
+
+interface Query {
+  page: number;
+  search: string;
+  status: StatusFilter;
+  scope: ScopeFilter;
+  window: DateWindow;
+  fromDay: string;
+  toDay: string;
+}
+
+interface DateRange {
+  from?: string;
+  to?: string;
+  sort?: string;
+}
+
+const INITIAL_QUERY: Query = {
+  page: 0,
+  search: '',
+  status: 'ALL',
+  scope: 'all',
+  window: 'upcoming',
+  fromDay: '',
+  toDay: '',
+};
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function dayStart(day: string): string {
+  return `${day}T00:00:00`;
+}
+
+function shiftDay(day: string, days: number): string {
+  const d = new Date(dayStart(day));
+  d.setDate(d.getDate() + days);
+  return isoDay(d);
+}
+
+function nowLocalIso(): string {
+  const d = new Date();
+  return `${isoDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function longDay(day: string): string {
+  const d = new Date(dayStart(day));
+  if (Number.isNaN(d.getTime())) return day;
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function rangeFor(window: DateWindow, fromDay: string, toDay: string): DateRange {
+  const today = isoDay(new Date());
+  switch (window) {
+    case 'upcoming':
+      return {};
+    case 'today':
+      return { from: dayStart(today), to: dayStart(shiftDay(today, 1)) };
+    case 'week':
+      return { from: dayStart(today), to: dayStart(shiftDay(today, 7)) };
+    case 'past':
+      return { to: nowLocalIso(), sort: NEWEST_FIRST };
+    case 'all':
+      return { sort: OLDEST_FIRST };
+    case 'custom': {
+      const from = fromDay ? dayStart(fromDay) : undefined;
+      const to = toDay ? dayStart(shiftDay(toDay, 1)) : undefined;
+      return { from, to, sort: from ? undefined : OLDEST_FIRST };
+    }
+  }
+}
+
+function windowLabel(window: DateWindow, fromDay: string, toDay: string): string {
+  const today = isoDay(new Date());
+  switch (window) {
+    case 'upcoming':
+      return `Showing appointments from ${longDay(today)} onward — anything earlier is hidden.`;
+    case 'today':
+      return `Showing appointments on ${longDay(today)}.`;
+    case 'week':
+      return `Showing appointments from ${longDay(today)} to ${longDay(shiftDay(today, 6))}.`;
+    case 'past':
+      return 'Showing appointments before now, most recent first.';
+    case 'all':
+      return 'Showing every appointment, oldest first.';
+    case 'custom':
+      if (fromDay && toDay) {
+        return `Showing appointments from ${longDay(fromDay)} to ${longDay(toDay)}, both days included.`;
+      }
+      if (fromDay) return `Showing appointments from ${longDay(fromDay)} onward.`;
+      if (toDay) return `Showing appointments up to and including ${longDay(toDay)}.`;
+      return 'Showing every appointment, oldest first.';
+  }
+}
 
 function toLocalInputValue(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
-  const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function minFutureLocalInput(): string {
   const d = new Date(Date.now() + 60_000);
-  const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
@@ -52,32 +166,67 @@ export default function AppointmentsPage() {
   const { isAdmin, doctorId } = useAuth();
   const toast = useToast();
 
-  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [result, setResult] = useState<PageResponse<Appointment> | null>(null);
+  const [stats, setStats] = useState<AppointmentStats | null>(null);
   const [patientTotal, setPatientTotal] = useState(0);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
-  const [scope, setScope] = useState<ScopeFilter>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [query, setQuery] = useState<Query>(INITIAL_QUERY);
   const [booking, setBooking] = useState(false);
   const [editing, setEditing] = useState<Appointment | null>(null);
   const [deleting, setDeleting] = useState<Appointment | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
 
+  const latestRequest = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next = searchInput.trim();
+      setQuery((q) => (q.search === next ? q : { ...q, search: next, page: 0 }));
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
   const load = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setError(null);
     try {
-      const [a, d, s] = await Promise.all([listAppointments(), listDoctors(), patientStats()]);
-      setAppointments(a);
-      setDoctors(d);
-      setPatientTotal(s.total);
+      const range = rangeFor(query.window, query.fromDay, query.toDay);
+      const page = await listAppointments({
+        page: query.page,
+        size: PAGE_SIZE,
+        search: query.search,
+        status: query.status === 'ALL' ? undefined : query.status,
+        doctorId: query.scope === 'mine' && doctorId !== null ? doctorId : undefined,
+        ...range,
+      });
+      if (requestId !== latestRequest.current) return;
+      const lastPage = Math.max(page.totalPages - 1, 0);
+      if (page.content.length === 0 && page.page > 0 && page.page !== lastPage) {
+        setQuery((q) => ({ ...q, page: lastPage }));
+        return;
+      }
+      setResult(page);
     } catch (e) {
+      if (requestId !== latestRequest.current) return;
       setError(e instanceof Error ? e.message : 'Failed to load appointments');
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
+    }
+  }, [query, doctorId]);
+
+  const loadStats = useCallback(async () => {
+    try {
+      const [s, d, p] = await Promise.all([appointmentStats(), listDoctors(), patientStats()]);
+      setStats(s);
+      setDoctors(d);
+      setPatientTotal(p.total);
+    } catch {
+      setStats(null);
     }
   }, []);
 
@@ -85,37 +234,40 @@ export default function AppointmentsPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
+
+  const reload = useCallback(async () => {
+    await Promise.all([load(), loadStats()]);
+  }, [load, loadStats]);
+
+  const selectStatus = (status: StatusFilter) => setQuery((q) => ({ ...q, status, page: 0 }));
+  const selectScope = (scope: ScopeFilter) => setQuery((q) => ({ ...q, scope, page: 0 }));
+  const selectPreset = (window: DatePreset) =>
+    setQuery((q) => ({ ...q, window, fromDay: '', toDay: '', page: 0 }));
+  const selectFromDay = (fromDay: string) =>
+    setQuery((q) => ({ ...q, fromDay, window: fromDay || q.toDay ? 'custom' : 'upcoming', page: 0 }));
+  const selectToDay = (toDay: string) =>
+    setQuery((q) => ({ ...q, toDay, window: q.fromDay || toDay ? 'custom' : 'upcoming', page: 0 }));
+  const goToPage = (page: number) => setQuery((q) => ({ ...q, page }));
+
+  const resetFilters = () => {
+    setSearchInput('');
+    setQuery(INITIAL_QUERY);
+  };
+
   const ownDoctor = isAdmin ? null : doctors.find((d) => d.id === doctorId) ?? null;
   const activeDoctors = useMemo(() => doctors.filter((d) => d.enabled), [doctors]);
   const canBook = patientTotal > 0 && (isAdmin ? activeDoctors.length > 0 : ownDoctor !== null);
   const canModify = (a: Appointment) => isAdmin || (doctorId !== null && a.doctorId === doctorId);
-
-  const counts = useMemo(() => {
-    const scheduled = appointments.filter((a) => a.status === 'SCHEDULED').length;
-    const completed = appointments.filter((a) => a.status === 'COMPLETED').length;
-    const rescheduled = appointments.filter((a) => a.status === 'RESCHEDULED').length;
-    const cancelled = appointments.filter((a) => a.status === 'CANCELLED').length;
-    return { total: appointments.length, scheduled, completed, rescheduled, cancelled };
-  }, [appointments]);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return [...appointments]
-      .filter((a) => {
-        if (scope === 'mine' && a.doctorId !== doctorId) return false;
-        if (statusFilter !== 'ALL' && a.status !== statusFilter) return false;
-        if (!q) return true;
-        return [`#${a.id}`, a.patientName, a.doctorName, a.status].some((v) => v.toLowerCase().includes(q));
-      })
-      .sort((a, b) => new Date(a.appointmentDateTime).getTime() - new Date(b.appointmentDateTime).getTime());
-  }, [appointments, search, statusFilter, scope, doctorId]);
 
   async function onStatusChange(a: Appointment, status: AppointmentStatus) {
     setUpdatingStatusId(a.id);
     try {
       await changeAppointmentStatus(a.id, status);
       toast.success(`Marked ${a.patientName}'s appointment as ${status.toLowerCase()}`);
-      await load();
+      await reload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not change appointment status');
     } finally {
@@ -130,7 +282,7 @@ export default function AppointmentsPage() {
       await deleteAppointment(deleting.id);
       toast.success(`Deleted appointment #${deleting.id}`);
       setDeleting(null);
-      await load();
+      await reload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not delete the appointment');
     } finally {
@@ -142,6 +294,29 @@ export default function AppointmentsPage() {
     setBooking(false);
     setEditing(null);
   };
+
+  const rows = result?.content ?? [];
+  const narrowed = query.search !== '' || query.status !== 'ALL' || query.scope !== 'all';
+  const windowed = !(query.window === 'all' || (query.window === 'custom' && !query.fromDay && !query.toDay));
+  const noAppointmentsAtAll = stats ? stats.total === 0 : !narrowed && !windowed;
+  const count = (n: number | undefined) => (n === undefined ? '…' : n);
+  const activeWindowLabel = windowLabel(query.window, query.fromDay, query.toDay);
+
+  let emptyTitle: string;
+  let emptyBody: string;
+  if (noAppointmentsAtAll) {
+    emptyTitle = 'No appointments scheduled';
+    emptyBody = 'Book an appointment between a patient and a doctor to populate the clinic schedule.';
+  } else if (narrowed) {
+    emptyTitle = 'No matching appointments';
+    const where = windowed ? ' inside this date window' : '';
+    emptyBody = query.search
+      ? `No appointment matches “${query.search}” with the current status and scope${where}. Other appointments exist — only this search came back empty.`
+      : `No appointment matches the current status and scope${where}. Other appointments exist — only this filter came back empty.`;
+  } else {
+    emptyTitle = 'No appointments in this date window';
+    emptyBody = `${activeWindowLabel} Other appointments exist outside this window — widen the date range to see them.`;
+  }
 
   return (
     <section>
@@ -155,7 +330,7 @@ export default function AppointmentsPage() {
           </p>
         </div>
         <div className="header-actions">
-          <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
+          <button type="button" className="btn" onClick={() => void reload()} disabled={loading}>
             ↻ Refresh
           </button>
           <button type="button" className="btn primary" onClick={() => setBooking(true)} disabled={loading || !canBook}>
@@ -167,41 +342,41 @@ export default function AppointmentsPage() {
       <div className="stats-grid">
         <button
           type="button"
-          className={`stat-card ${statusFilter === 'ALL' ? 'active' : ''}`}
-          onClick={() => setStatusFilter('ALL')}
+          className={`stat-card ${query.status === 'ALL' ? 'active' : ''}`}
+          onClick={() => selectStatus('ALL')}
         >
           <span className="stat-label">Total bookings</span>
-          <span className="stat-value">{counts.total}</span>
+          <span className="stat-value">{count(stats?.total)}</span>
           <span className="stat-meta">All clinic appointments</span>
         </button>
 
         <button
           type="button"
-          className={`stat-card ${statusFilter === 'SCHEDULED' ? 'active' : ''}`}
-          onClick={() => setStatusFilter('SCHEDULED')}
+          className={`stat-card ${query.status === 'SCHEDULED' ? 'active' : ''}`}
+          onClick={() => selectStatus('SCHEDULED')}
         >
           <span className="stat-label">Scheduled</span>
-          <span className="stat-value accent">{counts.scheduled}</span>
-          <span className="stat-meta">{counts.rescheduled} rescheduled</span>
+          <span className="stat-value accent">{count(stats?.scheduled)}</span>
+          <span className="stat-meta">{count(stats?.rescheduled)} rescheduled</span>
         </button>
 
         <button
           type="button"
-          className={`stat-card ${statusFilter === 'COMPLETED' ? 'active' : ''}`}
-          onClick={() => setStatusFilter('COMPLETED')}
+          className={`stat-card ${query.status === 'COMPLETED' ? 'active' : ''}`}
+          onClick={() => selectStatus('COMPLETED')}
         >
           <span className="stat-label">Completed</span>
-          <span className="stat-value ok">{counts.completed}</span>
+          <span className="stat-value ok">{count(stats?.completed)}</span>
           <span className="stat-meta">Visits finished</span>
         </button>
 
         <button
           type="button"
-          className={`stat-card ${statusFilter === 'CANCELLED' ? 'active' : ''}`}
-          onClick={() => setStatusFilter('CANCELLED')}
+          className={`stat-card ${query.status === 'CANCELLED' ? 'active' : ''}`}
+          onClick={() => selectStatus('CANCELLED')}
         >
           <span className="stat-label">Cancelled</span>
-          <span className="stat-value">{counts.cancelled}</span>
+          <span className="stat-value">{count(stats?.cancelled)}</span>
           <span className="stat-meta">No longer active</span>
         </button>
       </div>
@@ -226,12 +401,12 @@ export default function AppointmentsPage() {
           </svg>
           <input
             type="search"
-            placeholder="Search patient, doctor, or booking #ID…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search patient or doctor name…"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
           />
-          {search && (
-            <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setSearch('')}>
+          {searchInput && (
+            <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setSearchInput('')}>
               ×
             </button>
           )}
@@ -242,15 +417,15 @@ export default function AppointmentsPage() {
             <>
               <button
                 type="button"
-                className={`pill-btn ${scope === 'all' ? 'active' : ''}`}
-                onClick={() => setScope('all')}
+                className={`pill-btn ${query.scope === 'all' ? 'active' : ''}`}
+                onClick={() => selectScope('all')}
               >
                 All clinic
               </button>
               <button
                 type="button"
-                className={`pill-btn ${scope === 'mine' ? 'active' : ''}`}
-                onClick={() => setScope('mine')}
+                className={`pill-btn ${query.scope === 'mine' ? 'active' : ''}`}
+                onClick={() => selectScope('mine')}
               >
                 My schedule
               </button>
@@ -260,8 +435,8 @@ export default function AppointmentsPage() {
             <button
               key={s}
               type="button"
-              className={`pill-btn ${statusFilter === s ? 'active' : ''}`}
-              onClick={() => setStatusFilter(s)}
+              className={`pill-btn ${query.status === s ? 'active' : ''}`}
+              onClick={() => selectStatus(s)}
             >
               {s === 'ALL' ? 'All statuses' : s[0] + s.slice(1).toLowerCase()}
             </button>
@@ -269,10 +444,48 @@ export default function AppointmentsPage() {
         </div>
       </div>
 
+      <div className="toolbar range-bar">
+        <div className="filter-group">
+          {DATE_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`pill-btn ${query.window === p.id ? 'active' : ''}`}
+              onClick={() => selectPreset(p.id)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="range-inputs">
+          <label className="range-field">
+            <span>From</span>
+            <input
+              type="date"
+              value={query.fromDay}
+              max={query.toDay || undefined}
+              onChange={(e) => selectFromDay(e.target.value)}
+            />
+          </label>
+          <label className="range-field">
+            <span>To</span>
+            <input
+              type="date"
+              value={query.toDay}
+              min={query.fromDay || undefined}
+              onChange={(e) => selectToDay(e.target.value)}
+            />
+          </label>
+        </div>
+      </div>
+
+      <p className="range-note">{activeWindowLabel}</p>
+
       {error && (
         <div className="banner error" role="alert">
           <span>{error}</span>
-          <button type="button" className="btn sm" onClick={() => void load()}>
+          <button type="button" className="btn sm" onClick={() => void reload()}>
             Retry
           </button>
         </div>
@@ -286,7 +499,7 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      {!loading && !error && filtered.length === 0 && (
+      {!loading && !error && rows.length === 0 && (
         <div className="empty-state">
           <span className="empty-icon" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -294,33 +507,31 @@ export default function AppointmentsPage() {
               <path d="M16 2v4M8 2v4M3 10h18" />
             </svg>
           </span>
-          <h3>{appointments.length === 0 ? 'No appointments scheduled' : 'No matching appointments'}</h3>
-          <p>
-            {appointments.length === 0
-              ? 'Book an appointment between a patient and a doctor to populate the clinic schedule.'
-              : 'Try clearing your search or choosing a different status filter.'}
-          </p>
-          {appointments.length === 0 && canBook ? (
+          <h3>{emptyTitle}</h3>
+          <p>{emptyBody}</p>
+          {noAppointmentsAtAll && canBook && (
             <button type="button" className="btn primary" onClick={() => setBooking(true)}>
               + Book first appointment
             </button>
-          ) : appointments.length > 0 ? (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setSearch('');
-                setStatusFilter('ALL');
-                setScope('all');
-              }}
-            >
-              Reset filters
-            </button>
-          ) : null}
+          )}
+          {!noAppointmentsAtAll && (
+            <div className="empty-actions">
+              {narrowed && (
+                <button type="button" className="btn" onClick={resetFilters}>
+                  Reset filters
+                </button>
+              )}
+              {windowed && (
+                <button type="button" className="btn" onClick={() => selectPreset('all')}>
+                  Show all dates
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {!loading && !error && filtered.length > 0 && (
+      {!loading && !error && rows.length > 0 && (
         <div className="table-card">
           <div className="table-wrap">
             <table>
@@ -334,7 +545,7 @@ export default function AppointmentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((a) => {
+                {rows.map((a) => {
                   const modifiable = canModify(a);
                   const isMine = doctorId !== null && a.doctorId === doctorId;
                   const dt = new Date(a.appointmentDateTime);
@@ -414,6 +625,34 @@ export default function AppointmentsPage() {
         </div>
       )}
 
+      {!error && result && result.totalElements > 0 && (
+        <div className="pager">
+          <span className="pager-info">
+            Page {result.page + 1} of {Math.max(result.totalPages, 1)} ·{' '}
+            {result.totalElements === 1 ? '1 appointment' : `${result.totalElements} appointments`}
+            {narrowed ? ' matching' : windowed ? ' in this date window' : ''}
+          </span>
+          <div className="pager-actions">
+            <button
+              type="button"
+              className="btn sm"
+              disabled={loading || result.first}
+              onClick={() => goToPage(result.page - 1)}
+            >
+              ← Previous
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={loading || result.last}
+              onClick={() => goToPage(result.page + 1)}
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      )}
+
       {(booking || editing) && (
         <Modal
           title={editing ? 'Reschedule / edit appointment' : 'Book appointment'}
@@ -433,7 +672,7 @@ export default function AppointmentsPage() {
             onSaved={async (mode) => {
               closeForm();
               toast.success(mode === 'edit' ? 'Appointment updated' : 'Appointment booked');
-              await load();
+              await reload();
             }}
           />
         </Modal>
