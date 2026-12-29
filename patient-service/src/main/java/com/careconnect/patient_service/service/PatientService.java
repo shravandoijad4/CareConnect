@@ -2,10 +2,15 @@ package com.careconnect.patient_service.service;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,8 +18,10 @@ import com.careconnect.patient_service.audit.AuditAction;
 import com.careconnect.patient_service.audit.AuditService;
 import com.careconnect.patient_service.doctor.DoctorProfile;
 import com.careconnect.patient_service.doctor.DoctorProfileRepository;
+import com.careconnect.patient_service.dto.PageResponse;
 import com.careconnect.patient_service.dto.PatientRequest;
 import com.careconnect.patient_service.dto.PatientResponse;
+import com.careconnect.patient_service.dto.PatientStatsResponse;
 import com.careconnect.patient_service.exception.DoctorNotFoundException;
 import com.careconnect.patient_service.exception.DoctorProfileMissingException;
 import com.careconnect.patient_service.exception.DuplicateEmailException;
@@ -22,6 +29,7 @@ import com.careconnect.patient_service.exception.PatientAlreadyAssignedException
 import com.careconnect.patient_service.exception.PatientNotFoundException;
 import com.careconnect.patient_service.model.Patient;
 import com.careconnect.patient_service.repository.PatientRepository;
+import com.careconnect.patient_service.repository.PatientSpecifications;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -43,6 +51,12 @@ import lombok.extern.slf4j.Slf4j;
 public class PatientService {
 
     private static final String ENTITY_TYPE = "PATIENT";
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final String DEFAULT_SORT_PROPERTY = "lastName";
+    private static final String TIE_BREAKER_PROPERTY = "id";
+    private static final Set<String> SORTABLE_PROPERTIES = Set.of(
+            "id", "firstName", "lastName", "email", "phone",
+            "dateOfBirth", "gender", "bloodGroup", "createdAt", "updatedAt");
 
     private final PatientRepository patientRepository;
     private final AuditService auditService;
@@ -70,13 +84,27 @@ public class PatientService {
     }
 
     @Transactional(readOnly = true)
-    public List<PatientResponse> getAll(String userEmail, boolean admin) {
-        List<Patient> visible = admin ? patientRepository.findAll() : patientRepository.findOwnOrUnassigned(userEmail);
-        List<PatientResponse> patients = visible.stream()
-                .map(PatientResponse::from)
-                .toList();
-        log.debug("Listed {} patients", patients.size());
-        return patients;
+    public PageResponse<PatientResponse> getAll(String userEmail, boolean admin,
+                                                String search, String filter,
+                                                int page, int size, String sort) {
+        Specification<Patient> spec = Specification.allOf(
+                PatientSpecifications.visibleTo(userEmail, admin),
+                PatientSpecifications.withFilter(filter, userEmail, admin),
+                PatientSpecifications.matching(search));
+        Page<Patient> found = patientRepository.findAll(spec, pageable(page, size, sort));
+        log.debug("Listed patients page={} size={} returned={} total={}",
+                found.getNumber(), found.getSize(), found.getNumberOfElements(), found.getTotalElements());
+        return PageResponse.from(found, PatientResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public PatientStatsResponse stats(String userEmail, boolean admin) {
+        PatientStatsResponse stats = admin
+                ? patientRepository.statsForAdmin()
+                : patientRepository.statsForDoctor(userEmail);
+        log.debug("Patient stats total={} assigned={} unassigned={} mine={}",
+                stats.total(), stats.assigned(), stats.unassigned(), stats.mine());
+        return stats;
     }
 
     public PatientResponse getById(Long id, String userEmail, boolean admin) {
@@ -165,6 +193,30 @@ public class PatientService {
     private Patient findOrThrow(Long id) {
         return patientRepository.findById(id)
                 .orElseThrow(() -> new PatientNotFoundException(id));
+    }
+
+    /** Page size is clamped here, and id is appended to the sort so tied rows cannot repeat or vanish across pages. */
+    private static Pageable pageable(int page, int size, String sort) {
+        Sort requested = sortOrDefault(sort);
+        Sort stable = requested.getOrderFor(TIE_BREAKER_PROPERTY) == null
+                ? requested.and(Sort.by(Sort.Order.asc(TIE_BREAKER_PROPERTY)))
+                : requested;
+        return PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, MAX_PAGE_SIZE), stable);
+    }
+
+    private static Sort sortOrDefault(String sort) {
+        if (sort == null || sort.isBlank()) {
+            return Sort.by(Sort.Direction.ASC, DEFAULT_SORT_PROPERTY);
+        }
+        String[] parts = sort.split(",");
+        String property = parts[0].trim();
+        if (!SORTABLE_PROPERTIES.contains(property)) {
+            return Sort.by(Sort.Direction.ASC, DEFAULT_SORT_PROPERTY);
+        }
+        Sort.Direction direction = parts.length > 1 && "desc".equalsIgnoreCase(parts[1].trim())
+                ? Sort.Direction.DESC
+                : Sort.Direction.ASC;
+        return Sort.by(direction, property);
     }
 
     /** The patient's editable fields as a map, used to compare before/after. */

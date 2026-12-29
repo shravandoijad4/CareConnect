@@ -14,17 +14,26 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 
 import com.careconnect.patient_service.audit.AuditAction;
 import com.careconnect.patient_service.audit.AuditService;
 import com.careconnect.patient_service.auth.User;
 import com.careconnect.patient_service.doctor.DoctorProfile;
 import com.careconnect.patient_service.doctor.DoctorProfileRepository;
+import com.careconnect.patient_service.dto.PageResponse;
 import com.careconnect.patient_service.dto.PatientRequest;
 import com.careconnect.patient_service.dto.PatientResponse;
+import com.careconnect.patient_service.dto.PatientStatsResponse;
 import com.careconnect.patient_service.exception.PatientAlreadyAssignedException;
 import com.careconnect.patient_service.exception.PatientNotFoundException;
 import com.careconnect.patient_service.model.Patient;
@@ -84,16 +93,63 @@ class PatientServiceOwnershipTest {
     }
 
     @Test
-    void doctorList_includesOwnAndUnassigned_viaSingleQuery() {
+    void doctorList_isAlwaysPaged_neverAnUnboundedFindAll() {
         Patient mine = Patient.builder().id(1L).firstName("A").lastName("B").doctor(doctor(1L, DOCTOR_EMAIL)).build();
         Patient unassigned = Patient.builder().id(2L).build();
-        when(patientRepository.findOwnOrUnassigned(DOCTOR_EMAIL)).thenReturn(List.of(mine, unassigned));
+        when(patientRepository.findAll(ArgumentMatchers.<Specification<Patient>>any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(mine, unassigned), PageRequest.of(0, 20), 2));
 
-        List<PatientResponse> list = service.getAll(DOCTOR_EMAIL, false);
+        PageResponse<PatientResponse> page = service.getAll(DOCTOR_EMAIL, false, null, "all", 0, 20, "lastName,asc");
 
-        assertThat(list).hasSize(2);
-        assertThat(list.get(1).doctorId()).isNull();
+        assertThat(page.content()).hasSize(2);
+        assertThat(page.totalElements()).isEqualTo(2);
+        assertThat(page.content().get(1).doctorId()).isNull();
         verify(patientRepository, never()).findAll();
+    }
+
+    @Test
+    void list_clampsPageSizeAndAppendsIdAsTheFinalSort() {
+        when(patientRepository.findAll(ArgumentMatchers.<Specification<Patient>>any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        service.getAll(DOCTOR_EMAIL, false, null, "all", -3, 100_000, "firstName,desc");
+
+        ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+        verify(patientRepository).findAll(ArgumentMatchers.<Specification<Patient>>any(), pageable.capture());
+        assertThat(pageable.getValue().getPageSize()).isEqualTo(100);
+        assertThat(pageable.getValue().getPageNumber()).isZero();
+        assertThat(pageable.getValue().getSort())
+                .containsExactly(Sort.Order.desc("firstName"), Sort.Order.asc("id"));
+    }
+
+    @Test
+    void list_fallsBackToLastNameWhenTheSortPropertyIsUnknown() {
+        when(patientRepository.findAll(ArgumentMatchers.<Specification<Patient>>any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        service.getAll(DOCTOR_EMAIL, false, null, "all", 0, 20, "passwordHash,desc");
+
+        ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+        verify(patientRepository).findAll(ArgumentMatchers.<Specification<Patient>>any(), pageable.capture());
+        assertThat(pageable.getValue().getSort())
+                .containsExactly(Sort.Order.asc("lastName"), Sort.Order.asc("id"));
+    }
+
+    @Test
+    void stats_useTheVisibilityScopedQueryForADoctor() {
+        when(patientRepository.statsForDoctor(DOCTOR_EMAIL))
+                .thenReturn(new PatientStatsResponse(17, 10, 7, 10));
+
+        assertThat(service.stats(DOCTOR_EMAIL, false)).isEqualTo(new PatientStatsResponse(17, 10, 7, 10));
+        verify(patientRepository, never()).statsForAdmin();
+    }
+
+    @Test
+    void stats_useTheUnscopedQueryForAnAdmin() {
+        when(patientRepository.statsForAdmin()).thenReturn(new PatientStatsResponse(25, 18, 7, 0));
+
+        assertThat(service.stats("admin@clinic.test", true)).isEqualTo(new PatientStatsResponse(25, 18, 7, 0));
+        verify(patientRepository, never()).statsForDoctor(any());
     }
 
     @Test
@@ -170,12 +226,13 @@ class PatientServiceOwnershipTest {
     void adminSeesAllPatients_includingUnassigned() {
         Patient assigned = Patient.builder().id(1L).doctor(doctor(1L, DOCTOR_EMAIL)).build();
         Patient unassigned = Patient.builder().id(2L).build();
-        when(patientRepository.findAll()).thenReturn(List.of(assigned, unassigned));
+        when(patientRepository.findAll(ArgumentMatchers.<Specification<Patient>>any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(assigned, unassigned), PageRequest.of(0, 20), 2));
 
-        List<PatientResponse> all = service.getAll("admin@clinic.test", true);
+        PageResponse<PatientResponse> all = service.getAll("admin@clinic.test", true, null, "all", 0, 20, "lastName,asc");
 
-        assertThat(all).hasSize(2);
-        assertThat(all.get(1).doctorId()).isNull();
-        assertThat(all.get(1).doctorName()).isNull();
+        assertThat(all.content()).hasSize(2);
+        assertThat(all.content().get(1).doctorId()).isNull();
+        assertThat(all.content().get(1).doctorName()).isNull();
     }
 }

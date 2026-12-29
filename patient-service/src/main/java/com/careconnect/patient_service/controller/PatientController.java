@@ -1,14 +1,14 @@
 package com.careconnect.patient_service.controller;
 
-import java.util.List;
-
 import org.springframework.http.HttpStatus;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import com.careconnect.patient_service.dto.PageResponse;
 import com.careconnect.patient_service.dto.PatientRequest;
 import com.careconnect.patient_service.dto.PatientResponse;
+import com.careconnect.patient_service.dto.PatientStatsResponse;
 import com.careconnect.patient_service.service.PatientService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -39,13 +39,46 @@ public class PatientController {
         return patientService.create(request, auth.getName(), isAdmin(auth));
     }
 
-    @Operation(summary = "List patients",
-            description = "ADMIN: every patient. DOCTOR: their own patients plus unassigned ones.")
-    @ApiResponse(responseCode = "200", description = "List of visible patients (may be empty)")
+    @Operation(summary = "List patients, one page at a time",
+            description = "ADMIN: every patient. DOCTOR: their own patients plus unassigned ones. "
+                    + "Paging, searching, filtering and sorting all happen in the database, so the response "
+                    + "size does not grow with the patients table. The body is a PageResponse envelope "
+                    + "({content, page, size, totalElements, totalPages, first, last}), never a bare array. "
+                    + "totalElements counts only the patients this user may see.")
+    @ApiResponse(responseCode = "200", description = "One page of visible patients (content may be empty)")
+    @ApiResponse(responseCode = "400", description = "A query parameter is not a number")
     @ApiResponse(responseCode = "401", description = "Missing or invalid token")
     @GetMapping
-    public List<PatientResponse> getAll(Authentication auth) {
-        return patientService.getAll(auth.getName(), isAdmin(auth));
+    public PageResponse<PatientResponse> getAll(
+            @Parameter(description = "Page number, starting at 0. Negative values are treated as 0.", example = "0")
+            @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Rows per page. Clamped to at least 1 and at most 100.", example = "20")
+            @RequestParam(defaultValue = "20") int size,
+            @Parameter(description = "property,direction. Sortable: id, firstName, lastName, email, phone, "
+                    + "dateOfBirth, gender, bloodGroup, createdAt, updatedAt. An unknown property falls back to "
+                    + "lastName. id,asc is always appended so pages never repeat or skip a row.",
+                    example = "lastName,asc")
+            @RequestParam(defaultValue = "lastName,asc") String sort,
+            @Parameter(description = "Case-insensitive text matched against first name, last name, email, phone, "
+                    + "the doctor's name and the doctor's department. Blank or absent means no filtering.",
+                    example = "sharma")
+            @RequestParam(required = false) String search,
+            @Parameter(description = "all, assigned, unassigned or mine. An unknown value is treated as all. "
+                    + "mine is always empty for an ADMIN, who has no doctor profile.", example = "all")
+            @RequestParam(defaultValue = "all") String filter,
+            Authentication auth) {
+        return patientService.getAll(auth.getName(), isAdmin(auth), search, filter, page, size, sort);
+    }
+
+    @Operation(summary = "Patient counts for the stat cards",
+            description = "One aggregate query over the patients this user may see, ignoring search and filter. "
+                    + "ADMIN: total is every patient and mine is always 0. DOCTOR: total is own plus unassigned, "
+                    + "assigned and mine are the doctor's own patients.")
+    @ApiResponse(responseCode = "200", description = "The four counts")
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token")
+    @GetMapping("/stats")
+    public PatientStatsResponse stats(Authentication auth) {
+        return patientService.stats(auth.getName(), isAdmin(auth));
     }
 
     @Operation(summary = "Get one patient",
