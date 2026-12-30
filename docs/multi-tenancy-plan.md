@@ -99,18 +99,39 @@ same sentence to a regulator.
 The rule for every stage: **the app works when the stage ends.** Nothing is left half
 migrated.
 
-### Stage 1 — Database only
+### Stage 1 — Database only ✅ done 2026-12-30
 
-- New `clinics` table (id, name, slug, created_at, enabled).
-- Add nullable `clinic_id` to users, doctor_profiles, patients, audit_logs. Separate
-  migration in appointment-service for appointments.
-- Insert one default clinic and assign every existing row to it, then make the columns
-  `NOT NULL`.
-- Replace the unique constraints as described above.
-- Nothing reads `clinic_id` yet; behaviour is unchanged.
+Built as four separate migrations rather than one, so each could be reviewed on its own:
 
-**Done when:** the app starts, `ddl-auto: validate` passes, every existing test passes and
-no row has a null clinic.
+- `patient-service V7__create_clinics_table.sql` — the `clinics` table and one default
+  clinic, inserted with an explicit id of 1.
+- `patient-service V8__add_clinic_id_to_tables.sql` — `clinic_id` on users,
+  doctor_profiles, patients and audit_logs, backfilled to the default clinic, then
+  `NOT NULL`, plus indexes on the two tables that grow.
+- `patient-service V9__scope_unique_constraints_to_clinic.sql` — `patients.email` and
+  `doctor_profiles.license_number` become unique per clinic. `users.email` and
+  `doctor_profiles.user_id` stay globally unique.
+- `appointment-service V3__add_clinic_id_to_appointments.sql` — the same column with no
+  foreign key, because `clinics` is in the other database.
+
+**Correction to this plan:** `NOT NULL` alone would break the app immediately, because no
+Java code sets `clinic_id` until Stage 3. Each column is therefore `NOT NULL DEFAULT 1`,
+so an insert that never mentions the column still lands in the default clinic and today's
+code keeps working untouched. **Stage 3 must drop those defaults** once every write stamps
+the value from the token — a default on a tenant column is a silent fallback to clinic 1,
+which is exactly the wrong failure mode once there are real tenants.
+
+The default clinic's id is the constant 1 rather than whatever the sequence allocates,
+because `appointment_db` cannot read the `clinics` table and the two services must agree
+on it. `V7` calls `setval` after the explicit insert so the next clinic gets id 2.
+
+**Verified:** patient-service 33 tests pass, appointment-service 37 tests pass, both
+against a fresh Postgres applying every migration in order. Not yet verified against the
+live databases, which migrate on the next service restart.
+
+**Known gap:** nothing yet proves the *new* unique rule works — the suite proves the old
+rule did not break. A test inserting the same patient email into two different clinics
+belongs in Stage 3, where the application knows clinics exist.
 
 ### Stage 2 — Put the clinic in the token
 
