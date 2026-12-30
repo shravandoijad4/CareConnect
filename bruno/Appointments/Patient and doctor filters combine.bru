@@ -1,0 +1,35 @@
+meta {
+  name: Patient and doctor filters combine
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{gatewayUrl}}/api/appointments?patientId={{patientId}}&doctorId={{doctorId}}
+  body: none
+  auth: inherit
+}
+
+params:query {
+  patientId: {{patientId}}
+  doctorId: {{doctorId}}
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("both filters apply, rather than one silently winning over the other", function () {
+    const wantedPatient = Number(bru.getEnvVar("patientId"));
+    const wantedDoctor = Number(bru.getEnvVar("doctorId"));
+    for (const appointment of res.getBody().content) {
+      expect(appointment.patientId).to.equal(wantedPatient);
+      expect(appointment.doctorId).to.equal(wantedDoctor);
+    }
+  });
+
+  test("an intersection cannot be larger than either filter on its own", function () {
+    expect(res.getBody().totalElements).to.be.at.most(Number(bru.getVar("doctorOnlyTotal")));
+  });
+}

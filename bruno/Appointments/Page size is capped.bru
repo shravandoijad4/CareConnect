@@ -1,0 +1,27 @@
+meta {
+  name: Page size is capped
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{gatewayUrl}}/api/appointments?size=100000
+  body: none
+  auth: inherit
+}
+
+params:query {
+  size: 100000
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("a huge size is clamped to 100, so the old unbounded response cannot be asked for", function () {
+    const body = res.getBody();
+    expect(body.size).to.equal(100);
+    expect(body.content.length).to.be.at.most(100);
+  });
+}

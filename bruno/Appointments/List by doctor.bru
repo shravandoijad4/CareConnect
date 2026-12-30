@@ -13,3 +13,26 @@ get {
 params:query {
   doctorId: {{doctorId}}
 }
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("doctorOnlyTotal", res.getBody().totalElements);
+  }
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("returns the page envelope", function () {
+    expect(res.getBody().content).to.be.an("array");
+  });
+
+  test("every row belongs to the doctor that was asked for", function () {
+    const wanted = Number(bru.getEnvVar("doctorId"));
+    for (const appointment of res.getBody().content) {
+      expect(appointment.doctorId).to.equal(wanted);
+    }
+  });
+}

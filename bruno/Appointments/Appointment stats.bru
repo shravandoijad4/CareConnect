@@ -1,0 +1,41 @@
+meta {
+  name: Appointment stats
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{gatewayUrl}}/api/appointments/stats
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("the stats path is not swallowed by /api/appointments/{id}", function () {
+    const body = res.getBody();
+    expect(body.id).to.equal(undefined);
+    expect(body.total).to.be.a("number");
+  });
+
+  test("returns a count per status plus a total", function () {
+    const body = res.getBody();
+    expect(body.total).to.be.a("number");
+    expect(body.scheduled).to.be.a("number");
+    expect(body.completed).to.be.a("number");
+    expect(body.rescheduled).to.be.a("number");
+    expect(body.cancelled).to.be.a("number");
+  });
+
+  test("the four statuses add up to the total", function () {
+    const body = res.getBody();
+    expect(body.scheduled + body.completed + body.rescheduled + body.cancelled).to.equal(body.total);
+  });
+
+  test("the total covers more than the upcoming-only default view", function () {
+    expect(res.getBody().total).to.be.at.least(Number(bru.getVar("appointmentTotalElements")));
+  });
+}

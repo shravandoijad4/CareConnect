@@ -13,3 +13,24 @@ get {
 params:query {
   patientId: {{patientId}}
 }
+
+tests {
+  test("returns 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("returns the page envelope", function () {
+    expect(res.getBody().content).to.be.an("array");
+  });
+
+  test("every row belongs to the patient that was asked for", function () {
+    const wanted = Number(bru.getEnvVar("patientId"));
+    for (const appointment of res.getBody().content) {
+      expect(appointment.patientId).to.equal(wanted);
+    }
+  });
+
+  test("filtering by patient cannot return more than the unfiltered total", function () {
+    expect(res.getBody().totalElements).to.be.at.most(Number(bru.getVar("appointmentTotalElements")));
+  });
+}
