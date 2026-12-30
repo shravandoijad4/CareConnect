@@ -34,6 +34,14 @@ public final class CurrentUser {
         return details == null ? null : details.clinicId();
     }
 
+    public static Long requireClinicId() {
+        Long clinicId = clinicId();
+        if (clinicId == null) {
+            throw new IllegalStateException("No clinic on the current request");
+        }
+        return clinicId;
+    }
+
     private static TokenDetails details() {
         Authentication auth = authentication();
         return auth != null && auth.getDetails() instanceof TokenDetails details ? details : null;

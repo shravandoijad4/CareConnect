@@ -15,6 +15,7 @@ import java.util.function.Predicate;
 
 import javax.crypto.SecretKey;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,7 @@ import com.careconnet.appointment_service.entity.Appointment;
 import com.careconnet.appointment_service.entity.AppointmentStatus;
 import com.careconnet.appointment_service.repository.AppointmentRepository;
 import com.careconnet.appointment_service.service.AppointmentService;
+import com.careconnet.appointment_service.support.TestAuth;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -86,6 +88,7 @@ class AppointmentListingIntegrationTest {
 
     @BeforeEach
     void seed() {
+        TestAuth.set("admin@careconnect.test", "ADMIN", CLINIC_ID, null);
         appointmentRepository.deleteAll();
 
         List<Appointment> rows = new ArrayList<>();
@@ -98,10 +101,16 @@ class AppointmentListingIntegrationTest {
         seeded = appointmentRepository.saveAll(rows);
     }
 
+    @AfterEach
+    void clearAuthentication() {
+        TestAuth.clear();
+    }
+
     private static Appointment row(LocalDateTime when, int i, AppointmentStatus status) {
         long patientId = 1L + (i % 2);
         long doctorId = 7L + (i % 3);
         return Appointment.builder()
+                .clinicId(CLINIC_ID)
                 .patientId(patientId)
                 .doctorId(doctorId)
                 .patientName(PATIENT_NAMES[i % 2])

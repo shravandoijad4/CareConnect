@@ -15,8 +15,18 @@ import jakarta.persistence.criteria.Predicate;
 public final class AppointmentSpecifications {
 
     private static final String WHEN = "appointmentDateTime";
+    private static final String CLINIC_ID = "clinicId";
 
     private AppointmentSpecifications() {
+    }
+
+    /**
+     * The tenant boundary. Every appointment query composes this first; without it the rest of
+     * the predicates are about the right doctor or date in the wrong clinic. The count query
+     * Spring derives from the same Specification carries it too, so rows and total agree.
+     */
+    public static Specification<Appointment> inClinic(Long clinicId) {
+        return (root, query, cb) -> cb.equal(root.get(CLINIC_ID), clinicId);
     }
 
     public static Specification<Appointment> matching(String search) {

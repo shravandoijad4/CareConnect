@@ -77,16 +77,19 @@ public class AppointmentService {
     }
 
     /**
-     * Loads the managed entity. Kept private: callers outside the service get DTOs,
-     * while update/changeStatus need the real entity so dirty checking persists changes.
+     * Loads the managed entity inside the caller's clinic. Kept private: callers outside the
+     * service get DTOs, while update/changeStatus need the real entity so dirty checking
+     * persists changes. Another clinic's id is a missing id, never a forbidden one.
      */
-    private Appointment getEntity(Long id) {
-        return appointmentRepository.findById(id)
+    private Appointment getEntity(Long id, Long clinicId) {
+        return appointmentRepository.findByIdAndClinicId(id, clinicId)
                 .orElseThrow(() -> AppointmentNotFoundException.forId(id));
     }
 
     @Transactional
     public AppointmentResponse createAppointment(CreateAppointmentRequest request) {
+
+        Long clinicId = CurrentUser.requireClinicId();
 
         if (!CurrentUser.isAdmin() && !isOwnDoctorId(request.getDoctorId())) {
             throw AppointmentAccessDeniedException.notYourself();
@@ -94,6 +97,7 @@ public class AppointmentService {
 
         Appointment appointment = new Appointment();
 
+        appointment.setClinicId(clinicId);
         appointment.setPatientId(request.getPatientId());
         appointment.setDoctorId(request.getDoctorId());
         appointment.setPatientName(patientName(request.getPatientId()));
@@ -109,6 +113,7 @@ public class AppointmentService {
                                                     LocalDateTime from, LocalDateTime to,
                                                     int page, int size, String sort) {
         Specification<Appointment> spec = Specification.allOf(
+                AppointmentSpecifications.inClinic(CurrentUser.requireClinicId()),
                 AppointmentSpecifications.matching(search),
                 AppointmentSpecifications.withStatus(status),
                 AppointmentSpecifications.forPatient(patientId),
@@ -119,11 +124,11 @@ public class AppointmentService {
     }
 
     public AppointmentStatsResponse stats() {
-        return appointmentRepository.stats();
+        return appointmentRepository.stats(CurrentUser.requireClinicId());
     }
 
     public AppointmentResponse findById(Long id) {
-        return AppointmentResponse.from(getEntity(id));
+        return AppointmentResponse.from(getEntity(id, CurrentUser.requireClinicId()));
     }
 
     /**
@@ -165,7 +170,7 @@ public class AppointmentService {
     @Transactional
     public AppointmentResponse update(Long id, CreateAppointmentRequest request) {
 
-        Appointment existing = getEntity(id);
+        Appointment existing = getEntity(id, CurrentUser.requireClinicId());
 
         requireOwnership(existing);
 
@@ -179,7 +184,7 @@ public class AppointmentService {
     }
     @Transactional
     public AppointmentResponse changeStatus(Long id, AppointmentStatus status) {
-        Appointment existing = getEntity(id);
+        Appointment existing = getEntity(id, CurrentUser.requireClinicId());
         requireOwnership(existing);
         existing.setStatus(status);
 
@@ -199,9 +204,6 @@ public class AppointmentService {
 
     @Transactional
     public void delete(Long id) {
-        if (!appointmentRepository.existsById(id)) {
-            throw AppointmentNotFoundException.forId(id);
-        }
-        appointmentRepository.deleteById(id);
+        appointmentRepository.delete(getEntity(id, CurrentUser.requireClinicId()));
     }
 }

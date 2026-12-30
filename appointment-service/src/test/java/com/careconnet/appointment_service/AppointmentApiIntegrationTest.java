@@ -228,6 +228,7 @@ class AppointmentApiIntegrationTest {
 
     private Appointment seed(Long patientId, Long doctorId) {
         return appointmentRepository.save(Appointment.builder()
+                .clinicId(CLINIC_ID)
                 .patientId(patientId)
                 .doctorId(doctorId)
                 .patientName("Stored Patient")

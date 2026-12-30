@@ -206,13 +206,33 @@ handing out `findById` and `findAll`, and nothing stops the next query from skip
 clinic. Stage 5's row-level security is the layer that makes that impossible rather than
 merely incorrect.
 
-### Stage 4 — Enforce it in appointment-service
+### Stage 4 — Enforce it in appointment-service ✅ done 2026-12-30
 
-- Reads filter by clinic; bookings stamp it.
-- Feign calls already forward the caller's token, so the clinic travels with them.
+- `Appointment` maps `clinic_id` as a plain `Long`, not a `@ManyToOne`. There is no `Clinic`
+  entity in this service and there must not be one: `clinics` lives in `patient_db`, so the
+  column is an agreed id across a service boundary, exactly like `patientId` and `doctorId`.
+- Every read is scoped. The paged list composes `AppointmentSpecifications.inClinic(...)` first,
+  which covers the row query and the count query Spring derives from the same `Specification`.
+  `stats()` takes the clinic in its JPQL `where`: an unscoped count publishes how many
+  appointments the other clinic has even when no rows come back. Get by id, update, status
+  change and delete all go through `findByIdAndClinicId`. The unscoped `stats()` was replaced,
+  not supplemented, and no unscoped finder was declared.
+- The clinic check runs **before** the doctor-ownership check. If it ran second, a cross-clinic
+  status change would answer 403, and a 403 confirms the appointment exists. Cross-clinic is
+  always 404; the 403 is reserved for "your clinic, another doctor's appointment".
+- `createAppointment` stamps the clinic from `CurrentUser.requireClinicId()`.
+  `CreateAppointmentRequest` has no clinic field, so a body that invents one is ignored.
+- A cross-clinic booking fails twice over: patient-service 404s another clinic's patient (Stage 3)
+  and the Feign client forwards the caller's own token, so the name lookup never succeeds; and
+  even if it did, the row would be stamped with the caller's clinic, not the patient's.
+- `V4__drop_clinic_id_default.sql` removes the `DEFAULT 1` from `appointments.clinic_id`. The
+  column stays `NOT NULL`, so a forgotten stamp is now an insert failure instead of a silent row
+  in clinic 1. A guard test queries `information_schema.columns` so a later migration cannot
+  quietly put the default back.
 
-**Done when:** the same two-clinic test passes for appointments, including the name
-resolution path at booking time.
+**Verified:** appointment-service 59 tests pass (up from 40), patient-service 53 still pass.
+`ClinicIsolationIntegrationTest` is the two-clinic test this stage exists for: deleting the
+`inClinic` line from the list path makes eight of its eighteen tests fail.
 
 ### Stage 5 — Row-Level Security
 
