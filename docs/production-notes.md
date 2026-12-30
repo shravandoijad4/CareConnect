@@ -327,14 +327,64 @@ that are not yours, and the booking form locks the doctor to you. All of it is U
 
 ---
 
+## Paging — patients and appointments ✅
+
+**The problem.** `GET /api/patients` and `GET /api/appointments` returned every row.
+With 50,000 patients that is 50,000 objects built in memory and a ~20 MB response for a
+screen showing twenty names. Appointments are worse: they grow every day and never stop,
+roughly 75,000 rows a year for a twenty-doctor clinic.
+
+**Both endpoints now return 20 rows at a time, capped at 100.** The cap is the part that
+makes it real — without it, `?size=1000000` is just the old bug with extra steps.
+
+**Search and filtering had to move with it.** Once the browser holds 20 rows it can no
+longer filter the set itself; it would filter those 20 and look like it worked. So search,
+the filter chips and the stat-card counts are all server-side now, with a `/stats`
+endpoint on each service for the card numbers.
+
+**Why Specifications.** The patients query has three independent dimensions — role
+visibility, the filter chip, the search text. Hand-writing that means hand-writing a
+matching count query too, and if the two drift the server reports one total while showing
+a different set. For a doctor that count also leaks how many patients exist that they
+cannot see. Spring Data generates both queries from the same `Specification`, so they
+cannot disagree.
+
+**Why `id` is always the last sort key.** Page 1 and page 2 are separate queries. With
+tied `lastName` values the database may order the tied group differently each time, so a
+row can appear on both pages or neither. A unique final key makes the order total.
+
+**Appointments: ordering is not enough, you need a starting point.** Ascending by date
+over two years of history puts 2024 on page one. When the caller sends neither `from` nor
+`sort`, `from` defaults to now, so page one is today onward. An explicit `from` or `sort`
+means the caller wants history and the default steps aside. The frontend names the active
+window in words, because a default that silently hides data is indistinguishable from a
+bug.
+
+**A real bug found on the way.** `GET /api/appointments` documented "patientId wins if
+both are sent", so asking for one patient *with* one doctor silently ignored the doctor
+and returned that patient's appointments with everybody. The two now intersect.
+
+**V2 indexes `appointment_date_time`**, which is both the default sort column and the
+column every default request filters on, in a table that grows without limit.
+
+**What is still slow.** Search is `lower(col) like '%x%'`, and a leading wildcard cannot
+use a normal index, so it is a sequential scan. Fine at a few thousand rows; past that it
+needs a `pg_trgm` GIN index, which is a migration we have not written. Patient rows also
+still resolve `doctor.user.fullName` lazily, so a page can issue up to 20 extra selects —
+unbounded before, capped at 100 now.
+
+---
+
 ## Known problems to fix
 
 | What | Where | Stage |
 |---|---|---|
-| `GET /api/patients` returns **every** patient, no limit | `PatientController.java:47` | 4 |
+| **Search cannot use an index** — `like '%x%'` is a sequential scan on both services; needs a `pg_trgm` GIN index | `PatientSpecifications.java`, `AppointmentSpecifications.java` | 5 |
+| **N+1 on the patient list** — each row lazily loads its doctor's user to read `fullName`, so a page costs up to 20 extra selects | `PatientResponse.from` | 5 |
 | A **disabled account's token still works** against appointment-service until it expires (up to 60 min) — no users table to check `enabled` | `appointment-service/.../security/JwtAuthFilter.java` | 6 |
 | Server does not reject **disabled doctors** or **overlapping double-bookings** on appointment create/update | `AppointmentService.java` | 4 |
 | No limit on login attempts | `/api/auth/login` | 6 |
 | Can't log a user out before their token expires | `JwtService` | 6 |
 | Two people editing one patient — last save silently wins | `Patient.java` | 4 |
+| `GET /api/audit-logs` returns the latest 100 with no way to reach page 2, so older history is unreachable | `AuditLogController.java` | 5 |
 | No database backup | — | 7 |
