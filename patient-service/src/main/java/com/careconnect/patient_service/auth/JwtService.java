@@ -24,6 +24,8 @@ import io.jsonwebtoken.security.Keys;
 @Service
 public class JwtService {
 
+    public static final String CLINIC_ID_CLAIM = "clinic_id";
+
     private final SecretKey key;
     private final Duration expiration;
 
@@ -39,12 +41,19 @@ public class JwtService {
         this.expiration = Duration.ofMinutes(expirationMinutes);
     }
 
-    /** Builds a signed token holding who the user is (email), what they may do (role) and, for a doctor, which profile they are. */
+    /**
+     * Builds a signed token holding who the user is (email), which clinic they belong to,
+     * what they may do (role) and, for a doctor, which profile they are.
+     */
     public String generateToken(User user, Long doctorId) {
+        if (user.getClinic() == null) {
+            throw new IllegalStateException("User id=" + user.getId() + " has no clinic: refusing to issue a token");
+        }
         Date now = new Date();
         JwtBuilder builder = Jwts.builder()
                 .subject(user.getEmail())
-                .claim("role", user.getRole().name());
+                .claim("role", user.getRole().name())
+                .claim(CLINIC_ID_CLAIM, user.getClinic().getId());
         if (doctorId != null) {
             builder.claim("doctorId", doctorId);
         }

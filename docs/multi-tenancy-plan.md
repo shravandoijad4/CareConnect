@@ -133,13 +133,35 @@ live databases, which migrate on the next service restart.
 rule did not break. A test inserting the same patient email into two different clinics
 belongs in Stage 3, where the application knows clinics exist.
 
-### Stage 2 — Put the clinic in the token
+### Stage 2 — Put the clinic in the token ✅ done 2026-12-30
 
-- `JwtService` adds a `clinic_id` claim at login.
-- `JwtAuthFilter` reads it into the request context, beside `doctorId`.
-- Still nothing filters by it.
+- patient-service gained a `Clinic` entity and `ClinicRepository` (no controller, no service:
+  clinics have no HTTP surface yet) and `User` now maps `clinic_id` as an `EAGER`
+  `@ManyToOne`. Eager, not lazy, because the token is signed and the request is authenticated
+  outside any open Hibernate session, where a lazy proxy throws.
+- `JwtService.generateToken` adds `clinic_id` unconditionally — every user has a clinic, unlike
+  `doctorId` — and refuses to issue a token for a user with none.
+- Both `JwtAuthFilter`s read the claim. patient-service carries it on the authentication's
+  `details`; appointment-service now carries a `TokenDetails(doctorId, clinicId)` record there
+  instead of a bare `Long`, and `CurrentUser.clinicId()` reads it.
+- **Fail closed:** a token with no `clinic_id` leaves the request anonymous, so it is a 401.
+  Reading a missing claim as clinic 1 is the silent default this whole design exists to prevent,
+  and a null clinic carried forward would have sat unchecked until Stage 3.
+- `AdminSeeder` seeds the first admin into the clinic with slug `default`, and throws if that
+  row is missing rather than creating a user with no clinic.
+- Nothing filters by the claim yet. Two clinics would still see each other's data.
 
-**Done when:** a decoded token shows the claim.
+**Correction to this plan:** `User.clinic` being `optional = false` means Hibernate refuses to
+insert a user without one, so `UserService.createUser` and `DoctorService.create` had to start
+stamping the clinic from the caller's token straight away — that part of Stage 3 could not wait.
+`Patient`, `DoctorProfile` and `AuditLog` are still unmapped and still rely on the column
+default.
+
+**Known gap:** `DoctorService.create` writes the new `users` row with the caller's clinic but the
+`doctor_profiles` row still takes the column default of 1. Harmless while clinic 1 is the only
+clinic; Stage 3 must map and stamp `DoctorProfile.clinic` before a second one exists.
+
+**Verified:** patient-service 37 tests pass, appointment-service 40 tests pass.
 **Consequence:** tokens issued before this have no clinic, so everyone must log in again.
 
 ### Stage 3 — Enforce it in patient-service

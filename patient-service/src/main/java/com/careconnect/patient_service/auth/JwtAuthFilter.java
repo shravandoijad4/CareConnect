@@ -41,24 +41,39 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (header != null && header.startsWith(BEARER)) {
-            jwtService.parse(header.substring(BEARER.length()).trim())
-                    .map(Claims::getSubject)
-                    .flatMap(userRepository::findByEmail)
-                    .filter(User::isEnabled) // a disabled account stops working immediately, even with a valid token
-                    .ifPresent(user -> {
-                        var auth = new UsernamePasswordAuthenticationToken(
-                                user.getEmail(), null,
-                                List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())));
-                        SecurityContextHolder.getContext().setAuthentication(auth);
-                        // Identify the verified user in the logs by DATABASE ID, not email:
-                        // log lines are copied around (files, cloud log viewers, support tickets)
-                        // and must never carry personal data. The id joins straight back to the
-                        // users table when you really need to know who it was.
-                        // AuditService turns this id back into an email for the audit trail,
-                        // which is meant to name the person.
-                        MDC.put(RequestContext.USER_ID, String.valueOf(user.getId()));
-                    });
+            jwtService.parse(header.substring(BEARER.length()).trim()).ifPresent(this::authenticate);
         }
         chain.doFilter(request, response);
+    }
+
+    private void authenticate(Claims claims) {
+        String email = claims.getSubject();
+        Long clinicId = clinicId(claims);
+        // A token with no clinic predates multi-tenancy. Leaving the request anonymous makes it
+        // a 401 instead of a guess at which clinic's data it may see.
+        if (email == null || email.isBlank() || clinicId == null) {
+            return;
+        }
+        userRepository.findByEmail(email)
+                .filter(User::isEnabled) // a disabled account stops working immediately, even with a valid token
+                .ifPresent(user -> {
+                    var auth = new UsernamePasswordAuthenticationToken(
+                            user.getEmail(), null,
+                            List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())));
+                    auth.setDetails(clinicId);
+                    SecurityContextHolder.getContext().setAuthentication(auth);
+                    // Identify the verified user in the logs by DATABASE ID, not email:
+                    // log lines are copied around (files, cloud log viewers, support tickets)
+                    // and must never carry personal data. The id joins straight back to the
+                    // users table when you really need to know who it was.
+                    // AuditService turns this id back into an email for the audit trail,
+                    // which is meant to name the person.
+                    MDC.put(RequestContext.USER_ID, String.valueOf(user.getId()));
+                });
+    }
+
+    private static Long clinicId(Claims claims) {
+        Object raw = claims.get(JwtService.CLINIC_ID_CLAIM);
+        return raw instanceof Number number ? number.longValue() : null;
     }
 }

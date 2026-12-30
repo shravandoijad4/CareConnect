@@ -7,6 +7,7 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
 - `patient-service/` — Spring Boot 4.2, Java 21, Maven wrapper (`./mvnw`), port 8081
   - `auth/` — login, JWT (`JwtService`, `JwtAuthFilter`), `User`, `Role` (ADMIN, DOCTOR), `AdminSeeder`
   - `doctor/` — doctor profiles (one per DOCTOR user), `/api/doctors`
+  - `clinic/` — the `Clinic` entity and its repository; tenants have no HTTP surface yet
   - `controller/`, `service/`, `repository/`, `model/`, `dto/` — patients
   - `audit/` — audit log of patient actions (ADMIN-only to read)
   - `config/` — `SecurityConfig` (who may call what), CORS, password encoder
@@ -20,7 +21,7 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
   - the resolved names are stored on the appointment row as a snapshot. Reads never call patient-service: a list of 200 appointments is one database query, not 200 HTTP calls, the page still works while patient-service restarts, and a later rename does not rewrite history
   - `patientName`/`doctorName` are NOT accepted in request bodies — they are derived. A missing patient or doctor returns 404 and an unreachable patient-service returns 503, both as the normal `ApiError` shape
   - `src/main/resources/db/migration/` — Flyway migrations V1..
-  - `security/` — `JwtService` (verify only), `JwtAuthFilter` and `CurrentUser`; `config/SecurityConfig` — verifies the SAME JWTs patient-service issues using the shared `JWT_SECRET`, with no users table and no call to patient-service; identity, role and doctor profile id come from the token's `subject`, `role` and `doctorId` claims
+  - `security/` — `JwtService` (verify only), `JwtAuthFilter` and `CurrentUser`; `config/SecurityConfig` — verifies the SAME JWTs patient-service issues using the shared `JWT_SECRET`, with no users table and no call to patient-service; identity, role, clinic and doctor profile id come from the token's `subject`, `role`, `clinic_id` and `doctorId` claims
   - roles here: any logged-in staff may READ every appointment; a DOCTOR may only MODIFY their own (update, status change, and booking only for themselves — `doctorId` must match their own), a DOCTOR whose token carries no `doctorId` is denied; only ADMIN may delete; `/actuator/health`, `/actuator/info` and CORS preflight are open
   - `Dockerfile`, `.dockerignore` — two-stage Alpine build running as non-root user `spring`; tests run with `./mvnw test` (Testcontainers, needs Docker; Feign clients mocked)
 - `frontend/` — React 18 + TypeScript + Vite, port 5173 (`src/api`, `src/auth`, `src/pages`, `src/components`). Calls the API gateway on `http://localhost:8080` (`VITE_API_BASE_URL`) as its single backend entry point.
@@ -63,6 +64,7 @@ Run its database only with `docker compose up -d appointment-db`, then `cd appoi
 - Roles: ADMIN can delete patients, read audit logs, create users and manage doctors. DOCTOR can read and work with patients and read doctor profiles.
 - `JwtAuthFilter` loads the user from the database on each request, so disabling an account takes effect immediately. The authentication name is the user's email.
 - Tokens carry `role`, plus a `doctorId` claim (the user's `doctor_profiles.id`) for DOCTOR users, so appointment-service can check ownership without a users table or a call to patient-service. ADMINs and doctors with no profile row get no claim. Tokens issued before this existed have no `doctorId`, so those doctors must log in again.
+- Tokens also carry a `clinic_id` claim (the user's `clinics.id`), unconditionally: every user belongs to a clinic. Both services fail closed on it — a token with no `clinic_id` leaves the request anonymous, so it is a 401, never a silent fall back to clinic 1. Everyone must log in again after this change. Nothing filters by the clinic yet; see `docs/multi-tenancy-plan.md`.
 - Staff accounts are created by an ADMIN (`POST /api/users`, `POST /api/doctors`); the first admin is seeded from env vars only when the users table is empty.
 - Never put emails, passwords or license numbers in logs. Audit rows use the authenticated user, never a client-supplied header.
 - All errors return the `ApiError` shape via `GlobalExceptionHandler`; add a handler there for each new domain exception.

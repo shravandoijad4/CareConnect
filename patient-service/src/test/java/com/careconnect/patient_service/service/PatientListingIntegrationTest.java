@@ -24,6 +24,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import com.careconnect.patient_service.auth.Role;
 import com.careconnect.patient_service.auth.User;
 import com.careconnect.patient_service.auth.UserRepository;
+import com.careconnect.patient_service.clinic.Clinic;
+import com.careconnect.patient_service.clinic.ClinicRepository;
 import com.careconnect.patient_service.doctor.DoctorProfile;
 import com.careconnect.patient_service.doctor.DoctorProfileRepository;
 import com.careconnect.patient_service.dto.PageResponse;
@@ -61,6 +63,7 @@ class PatientListingIntegrationTest {
     @Autowired PatientRepository patientRepository;
     @Autowired DoctorProfileRepository doctorProfileRepository;
     @Autowired UserRepository userRepository;
+    @Autowired ClinicRepository clinicRepository;
     @Autowired MockMvc mockMvc;
 
     private DoctorProfile me;
@@ -90,7 +93,8 @@ class PatientListingIntegrationTest {
 
     private DoctorProfile newDoctor(String email, String fullName, String department, String license) {
         User user = userRepository.save(User.builder()
-                .email(email).passwordHash("x").fullName(fullName).role(Role.DOCTOR).enabled(true).build());
+                .email(email).passwordHash("x").fullName(fullName).role(Role.DOCTOR).enabled(true)
+                .clinic(clinicRepository.findBySlug(Clinic.DEFAULT_SLUG).orElseThrow()).build());
         return doctorProfileRepository.save(DoctorProfile.builder()
                 .user(user).specialization(department).licenseNumber(license).department(department).build());
     }

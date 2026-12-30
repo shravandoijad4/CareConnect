@@ -6,9 +6,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.careconnect.patient_service.auth.CurrentUser;
 import com.careconnect.patient_service.auth.Role;
 import com.careconnect.patient_service.auth.User;
 import com.careconnect.patient_service.auth.UserRepository;
+import com.careconnect.patient_service.clinic.ClinicRepository;
 import com.careconnect.patient_service.exception.DoctorNotFoundException;
 import com.careconnect.patient_service.exception.DuplicateLicenseException;
 import com.careconnect.patient_service.exception.DuplicateUserEmailException;
@@ -23,6 +25,7 @@ public class DoctorService {
 
     private final DoctorProfileRepository doctorRepository;
     private final UserRepository userRepository;
+    private final ClinicRepository clinicRepository;
     private final PasswordEncoder passwordEncoder;
 
     /** Creates the login account and the profile in one transaction: both succeed or neither does. */
@@ -43,6 +46,7 @@ public class DoctorService {
                 .fullName(request.fullName().trim())
                 .role(Role.DOCTOR)
                 .enabled(true)
+                .clinic(clinicRepository.getReferenceById(CurrentUser.requireClinicId()))
                 .build());
 
         DoctorProfile saved = doctorRepository.save(DoctorProfile.builder()

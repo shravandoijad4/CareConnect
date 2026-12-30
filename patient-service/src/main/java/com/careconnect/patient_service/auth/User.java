@@ -2,6 +2,8 @@ package com.careconnect.patient_service.auth;
 
 import java.time.LocalDateTime;
 
+import com.careconnect.patient_service.clinic.Clinic;
+
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -35,6 +37,11 @@ public class User {
 
     @Column(nullable = false)
     private boolean enabled;
+
+    /** EAGER: the token is signed outside any open session, and a lazy proxy would fail there. */
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @JoinColumn(name = "clinic_id", nullable = false)
+    private Clinic clinic;
 
     @Column(updatable = false)
     private LocalDateTime createdAt;

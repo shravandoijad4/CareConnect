@@ -6,6 +6,9 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
+import com.careconnect.patient_service.clinic.Clinic;
+import com.careconnect.patient_service.clinic.ClinicRepository;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -24,6 +27,7 @@ public class AdminSeeder implements ApplicationRunner {
     private static final int MIN_PASSWORD_LENGTH = 8;
 
     private final UserRepository userRepository;
+    private final ClinicRepository clinicRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Value("${app.admin.email:}")
@@ -48,14 +52,19 @@ public class AdminSeeder implements ApplicationRunner {
             throw new IllegalStateException("ADMIN_PASSWORD must be at least " + MIN_PASSWORD_LENGTH + " characters");
         }
 
+        Clinic clinic = clinicRepository.findBySlug(Clinic.DEFAULT_SLUG)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Clinic '" + Clinic.DEFAULT_SLUG + "' is missing: refusing to seed an admin with no clinic"));
+
         User admin = User.builder()
                 .email(adminEmail.trim().toLowerCase()) // login lowercases the typed email, so store it lowercase
                 .passwordHash(passwordEncoder.encode(adminPassword))
                 .fullName(adminName)
                 .role(Role.ADMIN)
                 .enabled(true)
+                .clinic(clinic)
                 .build();
         userRepository.save(admin);
-        log.info("Created first admin account (id={})", admin.getId());
+        log.info("Created first admin account (id={}, clinicId={})", admin.getId(), clinic.getId());
     }
 }

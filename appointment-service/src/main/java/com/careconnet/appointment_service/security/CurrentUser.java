@@ -25,8 +25,18 @@ public final class CurrentUser {
     }
 
     public static Long doctorId() {
+        TokenDetails details = details();
+        return details == null ? null : details.doctorId();
+    }
+
+    public static Long clinicId() {
+        TokenDetails details = details();
+        return details == null ? null : details.clinicId();
+    }
+
+    private static TokenDetails details() {
         Authentication auth = authentication();
-        return auth != null && auth.getDetails() instanceof Long id ? id : null;
+        return auth != null && auth.getDetails() instanceof TokenDetails details ? details : null;
     }
 
     private static Authentication authentication() {

@@ -242,6 +242,8 @@ class AppointmentApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON);
     }
 
+    private static final long CLINIC_ID = 1L;
+
     private String adminToken() {
         return token("admin@careconnect.test", "ADMIN", null);
     }
@@ -255,6 +257,7 @@ class AppointmentApiIntegrationTest {
         var builder = Jwts.builder()
                 .subject(email)
                 .claim("role", role)
+                .claim("clinic_id", CLINIC_ID)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + 3_600_000));
         if (doctorId != null) {

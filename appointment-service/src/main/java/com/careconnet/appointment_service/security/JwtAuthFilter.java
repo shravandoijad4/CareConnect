@@ -18,6 +18,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class JwtAuthFilter extends OncePerRequestFilter {
 
     private static final String BEARER = "Bearer ";
+    private static final String CLINIC_ID_CLAIM = "clinic_id";
 
     private final JwtService jwtService;
 
@@ -40,17 +41,20 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private static void authenticate(Claims claims) {
         String email = claims.getSubject();
         String role = claims.get("role", String.class);
-        if (email == null || email.isBlank() || role == null || role.isBlank()) {
+        Long clinicId = longClaim(claims, CLINIC_ID_CLAIM);
+        // A token with no clinic predates multi-tenancy. Leaving the request anonymous makes it
+        // a 401 instead of a guess at which clinic's data it may see.
+        if (email == null || email.isBlank() || role == null || role.isBlank() || clinicId == null) {
             return;
         }
         var auth = new UsernamePasswordAuthenticationToken(
                 email, null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
-        auth.setDetails(doctorId(claims));
+        auth.setDetails(new TokenDetails(longClaim(claims, "doctorId"), clinicId));
         SecurityContextHolder.getContext().setAuthentication(auth);
     }
 
-    private static Long doctorId(Claims claims) {
-        Object raw = claims.get("doctorId");
+    private static Long longClaim(Claims claims, String name) {
+        Object raw = claims.get(name);
         return raw instanceof Number number ? number.longValue() : null;
     }
 }
