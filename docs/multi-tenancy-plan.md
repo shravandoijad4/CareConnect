@@ -164,15 +164,47 @@ clinic; Stage 3 must map and stamp `DoctorProfile.clinic` before a second one ex
 **Verified:** patient-service 37 tests pass, appointment-service 40 tests pass.
 **Consequence:** tokens issued before this have no clinic, so everyone must log in again.
 
-### Stage 3 — Enforce it in patient-service
+### Stage 3 — Enforce it in patient-service ✅ done 2026-12-30
 
-- Every read filters by the clinic from the token.
-- Every write stamps `clinic_id` from the token, never from the request body.
-- `AdminSeeder` seeds into the default clinic.
+- `Patient`, `DoctorProfile` and `AuditLog` now map `clinic` as a `LAZY` `@ManyToOne`
+  (`optional = false`). Lazy, unlike `User.clinic`: nothing ever reads the clinic back off one
+  of these rows, and the filter predicate `clinic.id = ?` resolves to the `clinic_id` column
+  without a join, so an eager join would fetch a one-row table twenty times per page for
+  nobody. `User.clinic` stays eager because token signing happens outside any session.
+- Every repository method that touches a tenant table takes the clinic id, which comes from the
+  token via `CurrentUser.requireClinicId()`. There is no unscoped finder left to call by
+  accident: `findById`, `findByEmail`, `statsForAdmin`, `claim` and the rest were all replaced
+  by clinic-scoped versions rather than supplemented with them.
+- The patient list composes `PatientSpecifications.inClinic(...)` first, so the row query and
+  the count query Spring Data derives from the same `Specification` can never disagree. An
+  unscoped count leaks how many patients the other clinic has.
+- The `claim` bulk `UPDATE` carries `p.clinic.id = :clinicId` in its `WHERE` clause. It is the
+  one statement that writes without reading first, so a missing predicate there would reassign
+  another clinic's patient silently.
+- Cross-clinic access is always 404, never 403 — "that record exists but is not yours" is
+  itself a fact about another clinic's data.
+- `existsByEmail` on patients is now per clinic, matching the `UNIQUE (clinic_id, email)` V9
+  created. Telling clinic two that an email is taken when it is only taken in clinic one is
+  exactly the probe V9 was written to close. `users.email` stays globally unique, so the user
+  duplicate check deliberately stays global.
+- Writes stamp the clinic from the token: patients, doctor profiles, users and audit rows.
+  The Stage 2 split-brain gap is closed — `DoctorService.create` now stamps both the `users`
+  row and the `doctor_profiles` row.
+- `V10__drop_clinic_id_defaults.sql` removes the `DEFAULT 1` from all four tables. The columns
+  stay `NOT NULL`, so a forgotten stamp is now an immediate insert failure instead of a silent
+  row in clinic 1.
+- `Patient.email` and `DoctorProfile.licenseNumber` dropped their stale `unique = true`
+  attributes for class-level `@Table(uniqueConstraints = ...)` naming the real V9 constraints.
+  `validate` never checked them, so the annotations had quietly been lying since V9.
 
-**Done when:** a test with two clinics proves clinic A's doctor gets 404 for clinic B's
-patient — by id, by search, and in the stats counts. This is the single most important test
-in the project.
+**Verified:** patient-service 53 tests pass, appointment-service 40 tests pass.
+`ClinicIsolationIntegrationTest` is the two-clinic test this stage exists for: deleting the
+clinic predicate from the patient `Specification` makes three of its fifteen tests fail.
+
+**Known gap:** the scoping is still remembered rather than enforced. `JpaRepository` keeps
+handing out `findById` and `findAll`, and nothing stops the next query from skipping the
+clinic. Stage 5's row-level security is the layer that makes that impossible rather than
+merely incorrect.
 
 ### Stage 4 — Enforce it in appointment-service
 

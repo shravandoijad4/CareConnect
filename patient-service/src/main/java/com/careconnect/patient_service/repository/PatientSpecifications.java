@@ -19,8 +19,18 @@ public final class PatientSpecifications {
 
     private static final String DOCTOR = "doctor";
     private static final String USER = "user";
+    private static final String CLINIC = "clinic";
 
     private PatientSpecifications() {
+    }
+
+    /**
+     * The tenant boundary. Every patient query composes this first; without it the rest of the
+     * predicates are about the right doctor in the wrong clinic. Reading clinic.id resolves to
+     * the clinic_id column on patients, so this adds a WHERE clause and no join.
+     */
+    public static Specification<Patient> inClinic(Long clinicId) {
+        return (root, query, cb) -> cb.equal(root.get(CLINIC).get("id"), clinicId);
     }
 
     public static Specification<Patient> visibleTo(String email, boolean admin) {

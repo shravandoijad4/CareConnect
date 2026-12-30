@@ -2,6 +2,8 @@ package com.careconnect.patient_service.audit;
 
 import java.time.LocalDateTime;
 
+import com.careconnect.patient_service.clinic.Clinic;
+
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -33,6 +35,11 @@ public class AuditLog {
 
     @Column(nullable = false, length = 100)
     private String performedBy;
+
+    /** LAZY: audit rows are written in bulk and read back a page at a time; the response never shows the clinic. */
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "clinic_id", nullable = false)
+    private Clinic clinic;
 
     @Column(length = 64)
     private String requestId;

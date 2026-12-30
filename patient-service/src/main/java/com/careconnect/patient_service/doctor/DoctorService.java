@@ -31,12 +31,14 @@ public class DoctorService {
     /** Creates the login account and the profile in one transaction: both succeed or neither does. */
     @Transactional
     public DoctorResponse create(CreateDoctorRequest request) {
+        Long clinicId = CurrentUser.requireClinicId();
         String email = request.email().trim().toLowerCase();
         String license = request.licenseNumber().trim();
+        // users.email stays globally unique (one person, one login), so this check is not per clinic.
         if (userRepository.existsByEmail(email)) {
             throw new DuplicateUserEmailException();
         }
-        if (doctorRepository.existsByLicenseNumber(license)) {
+        if (doctorRepository.existsByLicenseNumberAndClinicId(license, clinicId)) {
             throw new DuplicateLicenseException();
         }
 
@@ -46,7 +48,7 @@ public class DoctorService {
                 .fullName(request.fullName().trim())
                 .role(Role.DOCTOR)
                 .enabled(true)
-                .clinic(clinicRepository.getReferenceById(CurrentUser.requireClinicId()))
+                .clinic(clinicRepository.getReferenceById(clinicId))
                 .build());
 
         DoctorProfile saved = doctorRepository.save(DoctorProfile.builder()
@@ -57,6 +59,7 @@ public class DoctorService {
                 .department(blankToNull(request.department()))
                 .yearsExperience(request.yearsExperience())
                 .bio(blankToNull(request.bio()))
+                .clinic(clinicRepository.getReferenceById(clinicId))
                 .build());
         log.info("Created doctor (id={}, userId={})", saved.getId(), user.getId());
         return DoctorResponse.from(saved);
@@ -64,7 +67,8 @@ public class DoctorService {
 
     @Transactional(readOnly = true)
     public List<DoctorResponse> list() {
-        return doctorRepository.findAll().stream().map(DoctorResponse::from).toList();
+        return doctorRepository.findByClinicIdOrderByIdAsc(CurrentUser.requireClinicId())
+                .stream().map(DoctorResponse::from).toList();
     }
 
     @Transactional(readOnly = true)
@@ -76,14 +80,16 @@ public class DoctorService {
     @Transactional(readOnly = true)
     public DoctorResponse getByEmail(String email) {
         User user = userRepository.findByEmail(email).orElseThrow(DoctorNotFoundException::new);
-        return DoctorResponse.from(doctorRepository.findByUserId(user.getId()).orElseThrow(DoctorNotFoundException::new));
+        return DoctorResponse.from(doctorRepository
+                .findByUserIdAndClinicId(user.getId(), CurrentUser.requireClinicId())
+                .orElseThrow(DoctorNotFoundException::new));
     }
 
     @Transactional
     public DoctorResponse update(Long id, UpdateDoctorRequest request) {
         DoctorProfile profile = find(id);
         String license = request.licenseNumber().trim();
-        if (doctorRepository.existsByLicenseNumberAndIdNot(license, id)) {
+        if (doctorRepository.existsByLicenseNumberAndClinicIdAndIdNot(license, CurrentUser.requireClinicId(), id)) {
             throw new DuplicateLicenseException();
         }
         profile.getUser().setFullName(request.fullName().trim());
@@ -105,8 +111,10 @@ public class DoctorService {
         return DoctorResponse.from(profile);
     }
 
+    /** Another clinic's doctor is reported as missing, never as forbidden. */
     private DoctorProfile find(Long id) {
-        return doctorRepository.findById(id).orElseThrow(DoctorNotFoundException::new);
+        return doctorRepository.findByIdAndClinicId(id, CurrentUser.requireClinicId())
+                .orElseThrow(DoctorNotFoundException::new);
     }
 
     private static String blankToNull(String s) {

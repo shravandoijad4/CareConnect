@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.careconnect.patient_service.audit.AuditAction;
 import com.careconnect.patient_service.audit.AuditService;
+import com.careconnect.patient_service.auth.CurrentUser;
+import com.careconnect.patient_service.clinic.ClinicRepository;
 import com.careconnect.patient_service.doctor.DoctorProfile;
 import com.careconnect.patient_service.doctor.DoctorProfileRepository;
 import com.careconnect.patient_service.dto.PageResponse;
@@ -61,9 +63,11 @@ public class PatientService {
     private final PatientRepository patientRepository;
     private final AuditService auditService;
     private final DoctorProfileRepository doctorProfileRepository;
+    private final ClinicRepository clinicRepository;
 
     public PatientResponse create(PatientRequest request, String userEmail, boolean admin) {
-        if (patientRepository.existsByEmail(request.email())) {
+        Long clinicId = CurrentUser.requireClinicId();
+        if (patientRepository.existsByEmailAndClinicId(request.email(), clinicId)) {
             throw new DuplicateEmailException(request.email());
         }
         Patient patient = Patient.builder()
@@ -74,7 +78,8 @@ public class PatientService {
                 .dateOfBirth(request.dateOfBirth())
                 .gender(request.gender())
                 .bloodGroup(request.bloodGroup())
-                .doctor(admin ? doctorForAdmin(request.doctorId()) : ownProfile(userEmail))
+                .doctor(admin ? doctorForAdmin(request.doctorId(), clinicId) : ownProfile(userEmail, clinicId))
+                .clinic(clinicRepository.getReferenceById(clinicId))
                 .build();
         Patient saved = patientRepository.save(patient);
 
@@ -88,6 +93,7 @@ public class PatientService {
                                                 String search, String filter,
                                                 int page, int size, String sort) {
         Specification<Patient> spec = Specification.allOf(
+                PatientSpecifications.inClinic(CurrentUser.requireClinicId()),
                 PatientSpecifications.visibleTo(userEmail, admin),
                 PatientSpecifications.withFilter(filter, userEmail, admin),
                 PatientSpecifications.matching(search));
@@ -99,17 +105,22 @@ public class PatientService {
 
     @Transactional(readOnly = true)
     public PatientStatsResponse stats(String userEmail, boolean admin) {
+        Long clinicId = CurrentUser.requireClinicId();
         PatientStatsResponse stats = admin
-                ? patientRepository.statsForAdmin()
-                : patientRepository.statsForDoctor(userEmail);
+                ? patientRepository.statsForAdmin(clinicId)
+                : patientRepository.statsForDoctor(clinicId, userEmail);
         log.debug("Patient stats total={} assigned={} unassigned={} mine={}",
                 stats.total(), stats.assigned(), stats.unassigned(), stats.mine());
         return stats;
     }
 
     public PatientResponse getById(Long id, String userEmail, boolean admin) {
-        // Doctor may read own OR unassigned; another doctor's patient looks like a missing id.
-        Patient patient = (admin ? patientRepository.findById(id) : patientRepository.findOwnOrUnassignedById(id, userEmail))
+        // Doctor may read own OR unassigned; another doctor's patient looks like a missing id,
+        // and so does any patient of another clinic, for anyone.
+        Long clinicId = CurrentUser.requireClinicId();
+        Patient patient = (admin
+                ? patientRepository.findByIdAndClinicId(id, clinicId)
+                : patientRepository.findOwnOrUnassignedById(id, clinicId, userEmail))
                 .orElseThrow(() -> new PatientNotFoundException(id));
         // Healthcare rule of thumb: record who *looked at* a patient record, not just who changed it.
         auditService.record(AuditAction.VIEW, ENTITY_TYPE, id, null);
@@ -117,7 +128,8 @@ public class PatientService {
     }
 
     public PatientResponse update(Long id, PatientRequest request, String userEmail, boolean admin) {
-        Patient existing = findVisibleOrThrow(id, userEmail, admin);
+        Long clinicId = CurrentUser.requireClinicId();
+        Patient existing = findVisibleOrThrow(id, clinicId, userEmail, admin);
         Map<String, Object> before = snapshot(existing);
 
         existing.setFirstName(request.firstName());
@@ -127,7 +139,7 @@ public class PatientService {
         existing.setGender(request.gender());
         existing.setBloodGroup(request.bloodGroup());
         if (admin) { // a DOCTOR can never reassign; null from an ADMIN means unassign
-            existing.setDoctor(doctorForAdmin(request.doctorId()));
+            existing.setDoctor(doctorForAdmin(request.doctorId(), clinicId));
         }
         Patient saved = patientRepository.saveAndFlush(existing); // flush so updatedAt is set now
 
@@ -143,10 +155,11 @@ public class PatientService {
      * so two doctors claiming at once can never both succeed.
      */
     public PatientResponse claim(Long id, String userEmail) {
-        DoctorProfile me = ownProfile(userEmail);
-        int rows = patientRepository.claim(id, me, LocalDateTime.now());
+        Long clinicId = CurrentUser.requireClinicId();
+        DoctorProfile me = ownProfile(userEmail, clinicId);
+        int rows = patientRepository.claim(id, clinicId, me, LocalDateTime.now());
         if (rows == 0) {
-            Patient current = patientRepository.findById(id).orElse(null);
+            Patient current = patientRepository.findByIdAndClinicId(id, clinicId).orElse(null);
             if (current != null && current.getDoctor() != null
                     && Objects.equals(current.getDoctor().getId(), me.getId())) {
                 return PatientResponse.from(current); // already mine: idempotent success
@@ -154,7 +167,7 @@ public class PatientService {
             // Missing or owned by someone else: same answer, do not reveal which doctor.
             throw new PatientAlreadyAssignedException();
         }
-        Patient claimed = findOrThrow(id); // reload: the bulk update bypassed the persistence context
+        Patient claimed = findOrThrow(id, clinicId); // reload: the bulk update bypassed the persistence context
         Map<String, Object> change = new LinkedHashMap<>();
         change.put("old", null);
         change.put("new", me.getId());
@@ -164,7 +177,7 @@ public class PatientService {
     }
 
     public void delete(Long id) {
-        Patient existing = findOrThrow(id);
+        Patient existing = findOrThrow(id, CurrentUser.requireClinicId());
         patientRepository.delete(existing);
 
         // Keep a copy of what was deleted, so it can be traced (or restored) later.
@@ -173,25 +186,28 @@ public class PatientService {
     }
 
     /** Used by update. Admin: any patient. Doctor: only OWN patients (unassigned must be claimed first); others look like a missing id. */
-    private Patient findVisibleOrThrow(Long id, String userEmail, boolean admin) {
-        return (admin ? patientRepository.findById(id) : patientRepository.findByIdAndDoctorUserEmail(id, userEmail))
+    private Patient findVisibleOrThrow(Long id, Long clinicId, String userEmail, boolean admin) {
+        return (admin
+                ? patientRepository.findByIdAndClinicId(id, clinicId)
+                : patientRepository.findByIdAndClinicIdAndDoctorUserEmail(id, clinicId, userEmail))
                 .orElseThrow(() -> new PatientNotFoundException(id));
     }
 
     /** The profile of the logged-in doctor; never taken from the request. */
-    private DoctorProfile ownProfile(String userEmail) {
-        return doctorProfileRepository.findByUserEmail(userEmail)
+    private DoctorProfile ownProfile(String userEmail, Long clinicId) {
+        return doctorProfileRepository.findByUserEmailAndClinicId(userEmail, clinicId)
                 .orElseThrow(DoctorProfileMissingException::new);
     }
 
-    /** Admin-supplied doctor id: null = unassigned, otherwise the doctor must exist. */
-    private DoctorProfile doctorForAdmin(Long doctorId) {
+    /** Admin-supplied doctor id: null = unassigned, otherwise the doctor must exist in the admin's own clinic. */
+    private DoctorProfile doctorForAdmin(Long doctorId, Long clinicId) {
         return doctorId == null ? null
-                : doctorProfileRepository.findById(doctorId).orElseThrow(DoctorNotFoundException::new);
+                : doctorProfileRepository.findByIdAndClinicId(doctorId, clinicId)
+                        .orElseThrow(DoctorNotFoundException::new);
     }
 
-    private Patient findOrThrow(Long id) {
-        return patientRepository.findById(id)
+    private Patient findOrThrow(Long id, Long clinicId) {
+        return patientRepository.findByIdAndClinicId(id, clinicId)
                 .orElseThrow(() -> new PatientNotFoundException(id));
     }
 

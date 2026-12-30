@@ -2,6 +2,8 @@ package com.careconnect.patient_service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,5 +47,15 @@ class PatientServiceApplicationTests {
                 where table_name = 'patients' and column_name = 'doctor_id'
                 """, Integer.class);
         assertThat(columns).isEqualTo(1);
+    }
+
+    /** V10 took the DEFAULT 1 off every tenant column, so a write that forgets the clinic now fails. */
+    @Test
+    void noTenantColumnStillFallsBackToClinicOne() {
+        List<String> withDefault = jdbc.queryForList("""
+                select table_name from information_schema.columns
+                where table_schema = 'public' and column_name = 'clinic_id' and column_default is not null
+                """, String.class);
+        assertThat(withDefault).isEmpty();
     }
 }

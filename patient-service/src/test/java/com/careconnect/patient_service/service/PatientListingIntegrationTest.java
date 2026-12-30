@@ -1,6 +1,7 @@
 package com.careconnect.patient_service.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -8,13 +9,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
@@ -33,6 +34,7 @@ import com.careconnect.patient_service.dto.PatientResponse;
 import com.careconnect.patient_service.dto.PatientStatsResponse;
 import com.careconnect.patient_service.model.Patient;
 import com.careconnect.patient_service.repository.PatientRepository;
+import com.careconnect.patient_service.support.TestAuth;
 
 /**
  * Paging, searching, filtering and counting against a REAL PostgreSQL: the failure that matters
@@ -67,13 +69,16 @@ class PatientListingIntegrationTest {
     @Autowired MockMvc mockMvc;
 
     private DoctorProfile me;
+    private Clinic clinic;
 
     @BeforeEach
     void seed() {
+        TestAuth.clear();
         patientRepository.deleteAll();
         doctorProfileRepository.deleteAll();
         userRepository.deleteAll();
 
+        clinic = clinicRepository.findBySlug(Clinic.DEFAULT_SLUG).orElseThrow();
         me = newDoctor(MY_EMAIL, "Asha Rao", "Cardiology", "LIC-1");
         DoctorProfile other = newDoctor(OTHER_EMAIL, "Bimal Sen", "Neurology", "LIC-2");
 
@@ -86,25 +91,44 @@ class PatientListingIntegrationTest {
                     .email(String.format("patient%02d@clinic.test", i))
                     .phone(String.format("55500%03d", i))
                     .doctor(doctor)
+                    .clinic(clinic)
                     .build());
         }
         patientRepository.saveAll(patients);
     }
 
+    @AfterEach
+    void clearAuthentication() {
+        TestAuth.clear();
+    }
+
     private DoctorProfile newDoctor(String email, String fullName, String department, String license) {
         User user = userRepository.save(User.builder()
                 .email(email).passwordHash("x").fullName(fullName).role(Role.DOCTOR).enabled(true)
-                .clinic(clinicRepository.findBySlug(Clinic.DEFAULT_SLUG).orElseThrow()).build());
+                .clinic(clinic).build());
         return doctorProfileRepository.save(DoctorProfile.builder()
-                .user(user).specialization(department).licenseNumber(license).department(department).build());
+                .user(user).specialization(department).licenseNumber(license).department(department)
+                .clinic(clinic).build());
     }
 
     private PageResponse<PatientResponse> asAdmin(String search, String filter, int page, int size) {
+        TestAuth.set(ADMIN_EMAIL, Role.ADMIN, clinic.getId());
         return service.getAll(ADMIN_EMAIL, true, search, filter, page, size, "lastName,asc");
     }
 
     private PageResponse<PatientResponse> asDoctor(String search, String filter, int page, int size) {
+        TestAuth.set(MY_EMAIL, Role.DOCTOR, clinic.getId());
         return service.getAll(MY_EMAIL, false, search, filter, page, size, "lastName,asc");
+    }
+
+    private PatientStatsResponse statsAsAdmin() {
+        TestAuth.set(ADMIN_EMAIL, Role.ADMIN, clinic.getId());
+        return service.stats(ADMIN_EMAIL, true);
+    }
+
+    private PatientStatsResponse statsAsDoctor() {
+        TestAuth.set(MY_EMAIL, Role.DOCTOR, clinic.getId());
+        return service.stats(MY_EMAIL, false);
     }
 
     private static List<Long> ids(PageResponse<PatientResponse> page) {
@@ -217,7 +241,7 @@ class PatientListingIntegrationTest {
 
     @Test
     void adminStatsAgreeWithThePagedEndpoint() {
-        PatientStatsResponse stats = service.stats(ADMIN_EMAIL, true);
+        PatientStatsResponse stats = statsAsAdmin();
 
         assertThat(stats.total()).isEqualTo(asAdmin(null, "all", 0, 1).totalElements());
         assertThat(stats.assigned()).isEqualTo(asAdmin(null, "assigned", 0, 1).totalElements());
@@ -228,7 +252,7 @@ class PatientListingIntegrationTest {
 
     @Test
     void doctorStatsAgreeWithThePagedEndpointAndStayInsideTheVisibleSet() {
-        PatientStatsResponse stats = service.stats(MY_EMAIL, false);
+        PatientStatsResponse stats = statsAsDoctor();
 
         assertThat(stats.total()).isEqualTo(asDoctor(null, "all", 0, 1).totalElements());
         assertThat(stats.assigned()).isEqualTo(asDoctor(null, "assigned", 0, 1).totalElements());
@@ -238,9 +262,9 @@ class PatientListingIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = ADMIN_EMAIL, roles = "ADMIN")
     void listEndpointReturnsThePageEnvelope() throws Exception {
-        mockMvc.perform(get("/api/patients").param("size", "10").param("page", "1"))
+        mockMvc.perform(get("/api/patients").param("size", "10").param("page", "1")
+                        .with(authentication(TestAuth.of(ADMIN_EMAIL, Role.ADMIN, clinic.getId()))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(10))
                 .andExpect(jsonPath("$.page").value(1))
@@ -252,9 +276,9 @@ class PatientListingIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = ADMIN_EMAIL, roles = "ADMIN")
     void statsPathIsNotSwallowedByTheIdPath() throws Exception {
-        mockMvc.perform(get("/api/patients/stats"))
+        mockMvc.perform(get("/api/patients/stats")
+                        .with(authentication(TestAuth.of(ADMIN_EMAIL, Role.ADMIN, clinic.getId()))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(ALL))
                 .andExpect(jsonPath("$.assigned").value(MINE + THEIRS))

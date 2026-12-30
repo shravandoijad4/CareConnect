@@ -6,8 +6,10 @@ import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.careconnect.patient_service.auth.CurrentUser;
 import com.careconnect.patient_service.auth.User;
 import com.careconnect.patient_service.auth.UserRepository;
+import com.careconnect.patient_service.clinic.ClinicRepository;
 import com.careconnect.patient_service.logging.RequestContext;
 
 import lombok.RequiredArgsConstructor;
@@ -31,6 +33,7 @@ public class AuditService {
 
     private final AuditLogRepository auditLogRepository;
     private final UserRepository userRepository;
+    private final ClinicRepository clinicRepository;
     private final JsonMapper jsonMapper;
 
     /**
@@ -45,6 +48,7 @@ public class AuditService {
                 .entityType(entityType)
                 .entityId(entityId)
                 .performedBy(performedBy())
+                .clinic(clinicRepository.getReferenceById(CurrentUser.requireClinicId()))
                 .requestId(RequestContext.requestId())
                 .ipAddress(RequestContext.clientIp())
                 .details(details == null || details.isEmpty() ? null : jsonMapper.writeValueAsString(details))
@@ -76,9 +80,11 @@ public class AuditService {
 
     @Transactional(readOnly = true)
     public List<AuditLogResponse> find(String entityType, Long entityId) {
+        Long clinicId = CurrentUser.requireClinicId();
         List<AuditLog> rows = (entityType != null && entityId != null)
-                ? auditLogRepository.findByEntityTypeAndEntityIdOrderByCreatedAtDesc(entityType, entityId)
-                : auditLogRepository.findTop100ByOrderByCreatedAtDesc();
+                ? auditLogRepository.findByClinicIdAndEntityTypeAndEntityIdOrderByCreatedAtDesc(
+                        clinicId, entityType, entityId)
+                : auditLogRepository.findTop100ByClinicIdOrderByCreatedAtDesc(clinicId);
         return rows.stream().map(this::toResponse).toList();
     }
 

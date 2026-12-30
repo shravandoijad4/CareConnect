@@ -3,13 +3,15 @@ package com.careconnect.patient_service.doctor;
 import java.time.LocalDateTime;
 
 import com.careconnect.patient_service.auth.User;
+import com.careconnect.patient_service.clinic.Clinic;
 
 import jakarta.persistence.*;
 import lombok.*;
 
 /** Professional details of a doctor. Login data (email, password, role) stays on the linked User. */
 @Entity
-@Table(name = "doctor_profiles")
+@Table(name = "doctor_profiles", uniqueConstraints = @UniqueConstraint(
+        name = "uq_doctor_profiles_clinic_license", columnNames = {"clinic_id", "license_number"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -28,8 +30,13 @@ public class DoctorProfile {
     @Column(nullable = false)
     private String specialization;
 
-    @Column(nullable = false, unique = true)
+    @Column(nullable = false)
     private String licenseNumber;
+
+    /** LAZY: the clinic is only ever compared, never read back out of a profile. */
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "clinic_id", nullable = false)
+    private Clinic clinic;
 
     private String phone;
     private String department;
