@@ -32,6 +32,7 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
 - `eureka-server/` — Netflix Eureka service registry, port 8761 (`/actuator/health`, `Dockerfile`, `.dockerignore`). Every other service registers with it (`EUREKA_SERVICE_URL`, defaulting to `http://localhost:8761/eureka/` on the host); the gateway and OpenFeign clients resolve `lb://` names from it.
 - `bruno/` — Bruno API collection (plain-text `.bru` files, version controlled): one folder per area, every request goes through the gateway, `Auth/Login` saves the JWT into the `token` variable and every other request inherits it. `npm run api:test` runs the whole collection headlessly with the `bru` CLI and exits non-zero on a failed assertion; see `bruno/README.md`
 - `docs/production-notes.md` — plain-English notes on the production-readiness work, and the list of known problems still to fix
+- `docs/multi-tenancy-plan.md` — the plan for serving several clinics from one system: the data model, why `clinic_id` lives in the token, the three layers of isolation, and a seven-stage build order (planned, not started)
 
 ## Commands
 
