@@ -2,8 +2,8 @@ package com.careconnect.patient_service.auth;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
+import com.careconnect.patient_service.clinic.ClinicContext;
 import com.careconnect.patient_service.doctor.DoctorProfile;
 import com.careconnect.patient_service.doctor.DoctorProfileRepository;
 import com.careconnect.patient_service.exception.InvalidCredentialsException;
@@ -37,7 +37,6 @@ public class AuthService {
         this.dummyHash = passwordEncoder.encode("not-a-real-password");
     }
 
-    @Transactional(readOnly = true)
     public LoginResponse login(LoginRequest request) {
         String email = request.email().trim().toLowerCase();
         User user = userRepository.findByEmail(email).orElse(null);
@@ -60,12 +59,19 @@ public class AuthService {
                 user.getRole());
     }
 
+    /**
+     * Two separate units of work on purpose. Finding the user is global (email is the login name
+     * and is unique across clinics), but the profile lookup runs inside the user's own clinic so
+     * the database's row-level security has a clinic to check it against.
+     */
     private Long doctorProfileId(User user) {
         if (user.getRole() != Role.DOCTOR) {
             return null;
         }
-        return doctorProfileRepository.findByUserId(user.getId())
-                .map(DoctorProfile::getId)
-                .orElse(null);
+        Long clinicId = user.getClinic().getId();
+        return ClinicContext.callInClinic(clinicId,
+                () -> doctorProfileRepository.findByUserIdAndClinicId(user.getId(), clinicId)
+                        .map(DoctorProfile::getId)
+                        .orElse(null));
     }
 }

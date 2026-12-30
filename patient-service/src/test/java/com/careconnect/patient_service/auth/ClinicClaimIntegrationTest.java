@@ -14,15 +14,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import com.careconnect.patient_service.support.TestDatabase;
 
 import com.careconnect.patient_service.clinic.Clinic;
 import com.careconnect.patient_service.clinic.ClinicRepository;
@@ -45,8 +48,12 @@ import io.jsonwebtoken.security.Keys;
 class ClinicClaimIntegrationTest {
 
     @Container
-    @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
+
+    @DynamicPropertySource
+    static void datasource(DynamicPropertyRegistry registry) {
+        TestDatabase.register(registry, postgres);
+    }
 
     private static final String ADMIN_EMAIL = "seeded-admin@clinic.test";
     private static final String ADMIN_PASSWORD = "seeded-admin-password";

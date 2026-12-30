@@ -7,20 +7,23 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import com.careconnect.patient_service.support.TestDatabase;
+
 /**
  * Integration test: the whole app starts against a REAL PostgreSQL that Docker creates just for this test.
  *
- * @Testcontainers     JUnit starts/stops the containers marked with @Container.
- * @ServiceConnection  Spring Boot reads the container's random URL, user and password and uses them
- *                     as the datasource, so no database settings are needed in the test.
- * @ActiveProfiles     loads application-test.yml (test secrets, no dependency on .env).
+ * @Testcontainers       JUnit starts/stops the containers marked with @Container.
+ * @DynamicPropertySource points the app at the container as the APP role and Flyway at it as the
+ *                        owner, so row-level security is really in force (see TestDatabase).
+ * @ActiveProfiles       loads application-test.yml (test secrets, no dependency on .env).
  */
 @SpringBootTest
 @Testcontainers
@@ -29,8 +32,12 @@ class PatientServiceApplicationTests {
 
     // Same major version as docker-compose.yml, so tests match what we run locally.
     @Container
-    @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
+
+    @DynamicPropertySource
+    static void datasource(DynamicPropertyRegistry registry) {
+        TestDatabase.register(registry, postgres);
+    }
 
     @Autowired
     JdbcTemplate jdbc;

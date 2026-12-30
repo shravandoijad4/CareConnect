@@ -93,6 +93,10 @@ services:
     environment:
       POSTGRES_HOST: patient-db
       POSTGRES_PORT: 5432
+      # The app connects as the ordinary role V11 creates, not as the owner above: a superuser
+      # bypasses row-level security, which would turn the clinic policies into decoration.
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-careconnect_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
       EUREKA_SERVICE_URL: http://eureka-server:8761/eureka/
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}

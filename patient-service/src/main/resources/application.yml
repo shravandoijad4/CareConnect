@@ -20,8 +20,20 @@ spring:
     # Inside a container "localhost" means the container itself, so a hardcoded
     # localhost here can never reach the database container.
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:patient_db}
-    username: ${POSTGRES_USER:careconnect}
+    # The APP role, not the owner. It is an ordinary role, so the V11 row-level security policies
+    # apply to it; a superuser would bypass them and the whole layer would be decoration.
+    username: ${POSTGRES_APP_USER:careconnect_app}
+    password: ${POSTGRES_APP_PASSWORD}   # no default on purpose, same as JWT_SECRET
+  flyway:
+    # Migrations connect as the OWNER: it creates the app role, owns the tables and may bypass
+    # row-level security, which is what lets a migration or a data fix touch every clinic's rows.
+    # Flyway runs before the EntityManagerFactory, so the app role exists before Hibernate connects.
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:patient_db}
+    user: ${POSTGRES_USER:careconnect}
     password: ${POSTGRES_PASSWORD}
+    placeholders:
+      app_db_user: ${POSTGRES_APP_USER:careconnect_app}
+      app_db_password: ${POSTGRES_APP_PASSWORD}
   jpa:
     hibernate:
       ddl-auto: validate

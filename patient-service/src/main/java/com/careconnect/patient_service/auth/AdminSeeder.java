@@ -7,6 +7,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import com.careconnect.patient_service.clinic.Clinic;
+import com.careconnect.patient_service.clinic.ClinicContext;
 import com.careconnect.patient_service.clinic.ClinicRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -64,7 +65,7 @@ public class AdminSeeder implements ApplicationRunner {
                 .enabled(true)
                 .clinic(clinic)
                 .build();
-        userRepository.save(admin);
+        ClinicContext.runInClinic(clinic.getId(), () -> userRepository.save(admin));
         log.info("Created first admin account (id={}, clinicId={})", admin.getId(), clinic.getId());
     }
 }

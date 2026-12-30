@@ -234,13 +234,108 @@ merely incorrect.
 `ClinicIsolationIntegrationTest` is the two-clinic test this stage exists for: deleting the
 `inClinic` line from the list path makes eight of its eighteen tests fail.
 
-### Stage 5 — Row-Level Security
+### Stage 5a — Row-Level Security in patient-service ✅ done 2026-12-30
 
-- Postgres policies on every tenant table, keyed off a session variable the application
-  sets per request.
-- This is the layer people skip. Do not.
+**The finding that shapes this stage:** the app connected as `careconnect`, a **superuser**. A
+superuser bypasses row-level security entirely — `FORCE ROW LEVEL SECURITY` does not reach it
+either. Enabling policies and leaving that connection in place would have produced a green test
+suite, a "security layer" in the diagram, and zero actual protection. So Stage 5a is as much
+about the connection as about the policies.
 
-**Done when:** removing an application filter on purpose still returns no cross-clinic rows.
+**Two database roles**
+
+| Role | Used by | Why |
+|---|---|---|
+| `careconnect` (owner, superuser) | Flyway migrations, ops scripts | bypassing RLS is what lets a migration or a data fix touch every clinic |
+| `careconnect_app` (NOSUPERUSER, NOBYPASSRLS) | the running application | the policies actually apply to it |
+
+`V11__row_level_security.sql` creates the second role (idempotently, in a `DO` block, since
+Postgres has no `CREATE ROLE IF NOT EXISTS`), grants it DML on the four tenant tables, `SELECT`
+on `clinics` and `USAGE, SELECT` on the sequences, then enables and **forces** RLS on
+`patients`, `doctor_profiles`, `audit_logs` and `users`.
+
+`FORCE` is there for environments where the table owner is not a superuser — without it the
+owner would quietly see everything.
+
+**What each table does when `app.clinic_id` is absent**
+
+| Table | Read | Write |
+|---|---|---|
+| `patients` | **no rows** | rejected |
+| `audit_logs` | **no rows** | rejected |
+| `doctor_profiles` | **no rows** | rejected |
+| `users` | every row | rejected |
+| `clinics` | every row (no RLS) | app role has no write grant |
+
+`users` is the one deliberate exception, and it is not a hole that application code can widen.
+Two paths read a user before any clinic can possibly be known: `AuthService.login` looks the
+account up by email, and `JwtAuthFilter` loads it again on every request *before* it puts the
+clinic on the authentication. `users.email` is globally unique on purpose — one person, one
+account — so "is this email taken?" is a global question by design, and scoping it per clinic
+would turn a cross-clinic duplicate into a constraint violation instead of a clean 409. Writes
+to `users` are still clinic-scoped, so no clinic can create, change or delete another's staff
+account.
+
+`doctor_profiles` was the near miss. Login also resolved a doctor's profile id for the
+`doctorId` claim with an unscoped `findByUserId`, which would have forced the same exception
+onto a genuine tenant table. Instead `AuthService` now resolves the profile **inside that user's
+own clinic**, in its own unit of work, and the unscoped finder was deleted. The reason login
+is no longer one `@Transactional` block is exactly this: finding the user is global, everything
+after it is not.
+
+An authenticated request can never hit the "absent" column, because every transaction it opens
+starts after the clinic is on the authentication.
+
+**Setting the variable:** `ClinicScopedTransactionManager` extends `JpaTransactionManager` and
+issues `SET LOCAL app.clinic_id = '<id>'` in `doBegin`, from `ClinicContext.currentClinicId()`
+(the token's claim, or an explicit `runInClinic` for startup work such as `AdminSeeder`).
+
+- `SET LOCAL`, never `SET`: HikariCP hands the same physical connection to the next request, and
+  a non-local setting would carry one clinic into another request — the exact bug this stage exists
+  to prevent.
+- The transaction manager, not an AOP aspect: an aspect has to be ordered against the transaction
+  interceptor to land *inside* the transaction, and Spring Data repositories add their own
+  interceptor to the proxy, so the ordering is not reliable. `doBegin` runs for every transaction
+  whoever started it — `@Transactional`, a `TransactionTemplate`, or a repository's own default —
+  including read-only ones, and nested/`REQUIRES_NEW` transactions set it again.
+
+**Flyway placeholder trap, found the hard way:** the role's password reaches the migration as
+`spring.flyway.placeholders.app_db_password`. Flyway does **not** substitute placeholders inside
+a dollar-quoted string, so `PASSWORD $pw$${app_db_password}$pw$` silently created the role with
+the literal text as its password and every connection failed with "password authentication
+failed". The migration uses a single-quoted literal instead, so the password must not contain a
+single quote.
+
+**Password in a migration — the trade-off.** It puts a credential in the application's startup
+path and in the Flyway history's `script` only by name, not by value — but it does mean the
+password is handed to the database by the app that is about to use it, and that anyone who can
+run the migration can set it. It belongs in infrastructure provisioning (Terraform, a managed
+database's user API, a secrets manager) for a real deployment; it is in the migration here so
+that `docker compose up` and `./mvnw test` create a working two-role setup with no manual step.
+The migration reads it from an environment variable and never hard-codes it, so moving the role
+creation out later is a delete, not a rewrite.
+
+**New environment variables:** `POSTGRES_APP_USER` (default `careconnect_app`) and
+`POSTGRES_APP_PASSWORD` (no default — the app refuses to start without it, like `JWT_SECRET`).
+
+**Verified:** patient-service 62 tests pass (53 before, plus 9 in
+`RowLevelSecurityIntegrationTest`), appointment-service 59 unchanged. The tests connect as
+`careconnect_app`, never the container owner — `@ServiceConnection` had to go, because it hands
+Spring the container's superuser credentials.
+
+**The proof that it is real**, with `PatientSpecifications.inClinic` reduced to
+`Specification.unrestricted()`:
+
+- app role: `ClinicIsolationIntegrationTest` 15/15 **pass** — the database filtered.
+- owner (superuser): the same 3 of 15 fail that failed in Stage 3 — nothing filtered.
+
+**Known gaps:** `clinics` is readable by every clinic (names and slugs, no patient data). The
+`ALTER DEFAULT PRIVILEGES` in V11 grants the app role DML on *future* tables automatically, which
+is convenient and slightly broad. And appointment-service has no RLS yet — that is Stage 5b.
+
+### Stage 5b — Row-Level Security in appointment-service
+
+- The same two-role split and the same `app.clinic_id` policy on `appointments`.
 
 ### Stage 6 — Onboarding a clinic
 

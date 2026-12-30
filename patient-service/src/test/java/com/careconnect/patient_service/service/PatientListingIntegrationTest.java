@@ -14,9 +14,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -26,6 +27,7 @@ import com.careconnect.patient_service.auth.Role;
 import com.careconnect.patient_service.auth.User;
 import com.careconnect.patient_service.auth.UserRepository;
 import com.careconnect.patient_service.clinic.Clinic;
+import com.careconnect.patient_service.clinic.ClinicContext;
 import com.careconnect.patient_service.clinic.ClinicRepository;
 import com.careconnect.patient_service.doctor.DoctorProfile;
 import com.careconnect.patient_service.doctor.DoctorProfileRepository;
@@ -35,6 +37,7 @@ import com.careconnect.patient_service.dto.PatientStatsResponse;
 import com.careconnect.patient_service.model.Patient;
 import com.careconnect.patient_service.repository.PatientRepository;
 import com.careconnect.patient_service.support.TestAuth;
+import com.careconnect.patient_service.support.TestDatabase;
 
 /**
  * Paging, searching, filtering and counting against a REAL PostgreSQL: the failure that matters
@@ -48,8 +51,12 @@ import com.careconnect.patient_service.support.TestAuth;
 class PatientListingIntegrationTest {
 
     @Container
-    @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
+
+    @DynamicPropertySource
+    static void datasource(DynamicPropertyRegistry registry) {
+        TestDatabase.register(registry, postgres);
+    }
 
     private static final String ADMIN_EMAIL = "admin@clinic.test";
     private static final String MY_EMAIL = "asha@clinic.test";
@@ -74,11 +81,13 @@ class PatientListingIntegrationTest {
     @BeforeEach
     void seed() {
         TestAuth.clear();
-        patientRepository.deleteAll();
-        doctorProfileRepository.deleteAll();
-        userRepository.deleteAll();
+        TestDatabase.truncateTenantTables(TestDatabase.ownerJdbc(postgres));
 
         clinic = clinicRepository.findBySlug(Clinic.DEFAULT_SLUG).orElseThrow();
+        ClinicContext.runInClinic(clinic.getId(), this::seedClinic);
+    }
+
+    private void seedClinic() {
         me = newDoctor(MY_EMAIL, "Asha Rao", "Cardiology", "LIC-1");
         DoctorProfile other = newDoctor(OTHER_EMAIL, "Bimal Sen", "Neurology", "LIC-2");
 

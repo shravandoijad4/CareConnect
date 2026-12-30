@@ -18,11 +18,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,7 +31,6 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-import com.careconnect.patient_service.audit.AuditLogRepository;
 import com.careconnect.patient_service.auth.Role;
 import com.careconnect.patient_service.auth.User;
 import com.careconnect.patient_service.auth.UserRepository;
@@ -43,6 +43,7 @@ import com.careconnect.patient_service.model.Patient;
 import com.careconnect.patient_service.repository.PatientRepository;
 import com.careconnect.patient_service.service.PatientService;
 import com.careconnect.patient_service.support.TestAuth;
+import com.careconnect.patient_service.support.TestDatabase;
 
 /**
  * Stage 3 of multi-tenancy, and the single most important test in the project: two clinics share
@@ -60,8 +61,12 @@ import com.careconnect.patient_service.support.TestAuth;
 class ClinicIsolationIntegrationTest {
 
     @Container
-    @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
+
+    @DynamicPropertySource
+    static void datasource(DynamicPropertyRegistry registry) {
+        TestDatabase.register(registry, postgres);
+    }
 
     private static final String ADMIN_ONE = "admin@one.test";
     private static final String ADMIN_TWO = "admin@two.test";
@@ -84,9 +89,10 @@ class ClinicIsolationIntegrationTest {
     @Autowired DoctorProfileRepository doctorProfileRepository;
     @Autowired UserRepository userRepository;
     @Autowired ClinicRepository clinicRepository;
-    @Autowired AuditLogRepository auditLogRepository;
-    @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
+
+    /** The container owner is a superuser, so it sees every clinic: fixtures and raw probes only. */
+    private static JdbcTemplate ownerJdbc;
 
     private Clinic one;
     private Clinic two;
@@ -100,29 +106,41 @@ class ClinicIsolationIntegrationTest {
     @BeforeEach
     void seed() {
         TestAuth.clear();
-        patientRepository.deleteAll();
-        auditLogRepository.deleteAll();
-        doctorProfileRepository.deleteAll();
-        userRepository.deleteAll();
-        clinicRepository.findAll().stream()
-                .filter(c -> !Clinic.DEFAULT_SLUG.equals(c.getSlug()))
-                .forEach(clinicRepository::delete);
+        if (ownerJdbc == null) {
+            ownerJdbc = TestDatabase.ownerJdbc(postgres);
+        }
+        TestDatabase.truncateTenantTables(ownerJdbc);
+        ownerJdbc.update("delete from clinics where slug <> ?", Clinic.DEFAULT_SLUG);
+        ownerJdbc.update("insert into clinics (name, slug, enabled, created_at) values (?, ?, true, ?)",
+                "Sunrise Clinic", "sunrise", LocalDateTime.now());
 
         one = clinicRepository.findBySlug(Clinic.DEFAULT_SLUG).orElseThrow();
-        two = clinicRepository.save(Clinic.builder()
-                .name("Sunrise Clinic").slug("sunrise").enabled(true).createdAt(LocalDateTime.now()).build());
+        two = clinicRepository.findBySlug("sunrise").orElseThrow();
 
+        // Every row below is written through the application, so it has to declare its clinic:
+        // the V11 policies reject an insert whose clinic_id is not the one in app.clinic_id.
+        ClinicContext.runInClinic(one.getId(), this::seedClinicOne);
+        ClinicContext.runInClinic(two.getId(), this::seedClinicTwo);
+
+        clinicTwoAssignedId = clinicTwoPatientIds.getFirst();
+        clinicTwoUnassignedId = clinicTwoPatientIds.getLast();
+    }
+
+    private void seedClinicOne() {
         admin(one, ADMIN_ONE, "Admin One");
-        admin(two, ADMIN_TWO, "Admin Two");
-        // The same licence number in both clinics: legal since V9, and proof the seed itself is per-clinic.
         doctorOne = doctor(one, DOCTOR_ONE, "Asha Rao", "LIC-1", "Cardiology");
-        doctorTwo = doctor(two, DOCTOR_TWO, "Bimal Sen", "LIC-1", "Neurology");
 
         clinicOnePatientIds = new ArrayList<>();
         for (int i = 1; i <= ONE_TOTAL; i++) {
             clinicOnePatientIds.add(patient(one, "One" + i, "Alpha" + i,
                     "one" + i + "@patient.test", i <= ONE_ASSIGNED ? doctorOne : null));
         }
+    }
+
+    private void seedClinicTwo() {
+        admin(two, ADMIN_TWO, "Admin Two");
+        // The same licence number in both clinics: legal since V9, and proof the seed itself is per-clinic.
+        doctorTwo = doctor(two, DOCTOR_TWO, "Bimal Sen", "LIC-1", "Neurology");
 
         clinicTwoPatientIds = new ArrayList<>();
         for (int i = 1; i <= TWO_TOTAL; i++) {
@@ -130,8 +148,6 @@ class ClinicIsolationIntegrationTest {
             clinicTwoPatientIds.add(patient(two, "Two" + i, "Bravo" + i,
                     email, i <= TWO_ASSIGNED ? doctorTwo : null));
         }
-        clinicTwoAssignedId = clinicTwoPatientIds.getFirst();
-        clinicTwoUnassignedId = clinicTwoPatientIds.getLast();
     }
 
     @AfterEach
@@ -257,11 +273,13 @@ class ClinicIsolationIntegrationTest {
         mockMvc.perform(as(delete("/api/patients/" + clinicTwoAssignedId), ADMIN_ONE, Role.ADMIN, one.getId()))
                 .andExpect(status().isNotFound());
 
-        assertThat(patientRepository.findById(clinicTwoAssignedId)).isPresent();
+        assertThat(ownerJdbc.queryForObject(
+                "select count(*) from patients where id = ?", Integer.class, clinicTwoAssignedId)).isEqualTo(1);
     }
 
     @Test
     void claimOfAnotherClinicsPatientUpdatesZeroRowsAndLeavesItUnassigned() throws Exception {
+        TestAuth.set(DOCTOR_ONE, Role.DOCTOR, one.getId());
         int rows = tx.execute(s -> patientRepository.claim(
                 clinicTwoUnassignedId, one.getId(), doctorOne, LocalDateTime.now()));
         assertThat(rows).isZero();
@@ -280,7 +298,7 @@ class ClinicIsolationIntegrationTest {
                         .content(patientJson("Shared", "Email", SHARED_EMAIL, null)))
                 .andExpect(status().isCreated());
 
-        assertThat(jdbc.queryForObject(
+        assertThat(ownerJdbc.queryForObject(
                 "select count(*) from patients where email = ?", Integer.class, SHARED_EMAIL)).isEqualTo(2);
     }
 
@@ -299,10 +317,10 @@ class ClinicIsolationIntegrationTest {
                         .content(patientJson("Fresh", "Charlie", "fresh@patient.test", null)))
                 .andExpect(status().isCreated());
 
-        Long newId = jdbc.queryForObject(
+        Long newId = ownerJdbc.queryForObject(
                 "select id from patients where email = ?", Long.class, "fresh@patient.test");
         assertThat(clinicIdOf("patients", newId)).isEqualTo(two.getId());
-        assertThat(jdbc.queryForObject(
+        assertThat(ownerJdbc.queryForObject(
                 "select clinic_id from audit_logs where entity_type = 'PATIENT' and entity_id = ?",
                 Long.class, newId)).isEqualTo(two.getId());
     }
@@ -317,9 +335,9 @@ class ClinicIsolationIntegrationTest {
                                 """))
                 .andExpect(status().isCreated());
 
-        Long userId = jdbc.queryForObject(
+        Long userId = ownerJdbc.queryForObject(
                 "select id from users where email = ?", Long.class, "new.doctor@two.test");
-        Long profileId = jdbc.queryForObject(
+        Long profileId = ownerJdbc.queryForObject(
                 "select id from doctor_profiles where user_id = ?", Long.class, userId);
 
         assertThat(clinicIdOf("users", userId)).isEqualTo(two.getId());
@@ -333,7 +351,7 @@ class ClinicIsolationIntegrationTest {
                         .content(patientJson("Cross", "Clinic", "cross@patient.test", doctorTwo.getId())))
                 .andExpect(status().isNotFound());
 
-        assertThat(jdbc.queryForObject(
+        assertThat(ownerJdbc.queryForObject(
                 "select count(*) from patients where email = ?", Integer.class, "cross@patient.test")).isZero();
     }
 
@@ -356,15 +374,15 @@ class ClinicIsolationIntegrationTest {
     }
 
     private Long clinicIdOf(String table, Long id) {
-        return jdbc.queryForObject("select clinic_id from " + table + " where id = ?", Long.class, id);
+        return ownerJdbc.queryForObject("select clinic_id from " + table + " where id = ?", Long.class, id);
     }
 
     private String firstNameOf(Long id) {
-        return jdbc.queryForObject("select first_name from patients where id = ?", String.class, id);
+        return ownerJdbc.queryForObject("select first_name from patients where id = ?", String.class, id);
     }
 
     private Long doctorIdOf(Long id) {
-        return jdbc.queryForObject("select doctor_id from patients where id = ?", Long.class, id);
+        return ownerJdbc.queryForObject("select doctor_id from patients where id = ?", Long.class, id);
     }
 
     private void admin(Clinic clinic, String email, String fullName) {

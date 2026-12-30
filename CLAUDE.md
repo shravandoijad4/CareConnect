@@ -13,7 +13,8 @@ Patient management system for clinics: a Spring Boot REST API (`patient-service`
   - `config/` — `SecurityConfig` (who may call what), CORS, password encoder
   - `exception/` — domain exceptions plus `GlobalExceptionHandler` (one `ApiError` JSON shape)
   - `logging/` — request id and user id in every log line
-  - `src/main/resources/db/migration/` — Flyway migrations V1..V6
+  - `src/main/resources/db/migration/` — Flyway migrations V1..V11 (V11 adds the app role and row-level security)
+  - `clinic/` — `Clinic`, `ClinicRepository`, `ClinicContext` (the clinic every transaction on this thread may touch); `config/ClinicScopedTransactionManager` issues `SET LOCAL app.clinic_id` at the start of every transaction so the V11 policies have a value to check
   - `Dockerfile`, `.dockerignore` — two-stage image: JDK+Maven builds, JRE runs the jar as a non-root user
 - `appointment-service/` — Spring Boot 4.2, Java 21, Maven wrapper (`./mvnw`), port 8082; appointments between a patient and a doctor
   - its OWN PostgreSQL database (`appointment_db`, container `appointment-db`, host port 5433) — database-per-service, so no foreign keys to patients or doctors
@@ -51,6 +52,7 @@ Two ways to run it.
 - Frontend: `cd frontend && npm install && npm run dev`; type check and build: `npm run build`
 
 Config comes from a root `.env` (copy `.env.example`): `POSTGRES_*`, `JWT_SECRET` (32+ chars, no default, app will not start without it), `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `APP_CORS_ALLOWED_ORIGINS`, `VITE_API_BASE_URL`. Never commit `.env`.
+patient-service uses **two** database roles. `POSTGRES_USER`/`POSTGRES_PASSWORD` is the owner: Flyway connects as it and it may bypass row-level security, which is what lets migrations and data fixes touch every clinic. `POSTGRES_APP_USER` (default `careconnect_app`) / `POSTGRES_APP_PASSWORD` is what the running app connects as; migration V11 creates it NOSUPERUSER/NOBYPASSRLS so the clinic policies actually apply. `POSTGRES_APP_PASSWORD` has no default and must contain no single quote.
 `SPRING_PROFILES_ACTIVE=prod` loads `application-prod.yml` on top of `application.yml` (INFO logs, no SQL logging, springdoc off); Compose defaults to `prod`, host runs leave it unset for dev defaults.
 `SPRINGDOC_ENABLED=true` turns the OpenAPI JSON and Swagger UI back on without leaving the `prod` profile; it defaults to `false`, so a real deployment stays shut.
 Leave `POSTGRES_HOST` unset for host runs (defaults to `localhost`); Compose sets it to the `patient-db` service name for the containerised app.
