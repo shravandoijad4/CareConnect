@@ -11,9 +11,22 @@ spring:
 
   datasource:
     url: jdbc:postgresql://${APPOINTMENT_DB_HOST:localhost}:${APPOINTMENT_DB_PORT:5433}/${APPOINTMENT_DB_NAME:appointment_db}
-    username: ${APPOINTMENT_DB_USER:careconnect}
-    password: ${APPOINTMENT_DB_PASSWORD}
+    # The APP role, not the owner. It is an ordinary role, so the V5 row-level security policy
+    # applies to it; a superuser would bypass it and the whole layer would be decoration.
+    username: ${APPOINTMENT_DB_APP_USER:careconnect_app}
+    password: ${APPOINTMENT_DB_APP_PASSWORD}   # no default on purpose, same as JWT_SECRET
     driver-class-name: org.postgresql.Driver
+
+  flyway:
+    # Migrations connect as the OWNER: it creates the app role, owns the table and may bypass
+    # row-level security, which is what lets a migration or a data fix touch every clinic's rows.
+    # Flyway runs before the EntityManagerFactory, so the app role exists before Hibernate connects.
+    url: jdbc:postgresql://${APPOINTMENT_DB_HOST:localhost}:${APPOINTMENT_DB_PORT:5433}/${APPOINTMENT_DB_NAME:appointment_db}
+    user: ${APPOINTMENT_DB_USER:careconnect}
+    password: ${APPOINTMENT_DB_PASSWORD}
+    placeholders:
+      app_db_user: ${APPOINTMENT_DB_APP_USER:careconnect_app}
+      app_db_password: ${APPOINTMENT_DB_APP_PASSWORD}
 
   jpa:
     hibernate:

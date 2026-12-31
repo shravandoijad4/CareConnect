@@ -1,8 +1,19 @@
+# Extra settings used only when a test runs with @ActiveProfiles("test").
+# It is merged on top of the main application.yml, so only the differences go here.
 spring:
   config:
-    import: ""
+    import: ""            # tests must not depend on a developer's .env file
   datasource:
-    password: test
+    # Tests connect as the APP role, never the container's superuser owner, or row-level security
+    # would be bypassed and every assertion about it would pass for the wrong reason.
+    # TestDatabase registers the container URL and the owner credentials Flyway uses.
+    username: careconnect_app
+    password: test-app-password
+  flyway:
+    # Same names and values as TestDatabase.APP_USER / APP_PASSWORD.
+    placeholders:
+      app_db_user: careconnect_app
+      app_db_password: test-app-password
   cloud:
     discovery:
       enabled: false

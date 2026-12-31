@@ -19,7 +19,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import javax.crypto.SecretKey;
 
@@ -32,10 +34,12 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.careconnet.appointment_service.client.DoctorClient;
 import com.careconnet.appointment_service.client.PatientClient;
@@ -44,6 +48,8 @@ import com.careconnet.appointment_service.dto.PatientResponse;
 import com.careconnet.appointment_service.entity.Appointment;
 import com.careconnet.appointment_service.entity.AppointmentStatus;
 import com.careconnet.appointment_service.repository.AppointmentRepository;
+import com.careconnet.appointment_service.security.ClinicContext;
+import com.careconnet.appointment_service.support.TestDatabase;
 
 import feign.FeignException;
 import feign.Request;
@@ -70,12 +76,21 @@ class AppointmentApiIntegrationTest {
     @Autowired
     AppointmentRepository appointmentRepository;
 
+    @Autowired
+    PostgreSQLContainer postgres;
+
+    /** The container owner is a superuser, so it sees every clinic: fixtures and raw probes only. */
+    private static JdbcTemplate ownerJdbc;
+
     @Value("${app.jwt.secret}")
     String jwtSecret;
 
     @BeforeEach
     void cleanTableAndStubClients() {
-        appointmentRepository.deleteAll();
+        if (ownerJdbc == null) {
+            ownerJdbc = TestDatabase.ownerJdbc(postgres);
+        }
+        TestDatabase.truncateAppointments(ownerJdbc);
         when(patientClient.getPatientById(anyLong())).thenReturn(patient("Asha", "Rao"));
         when(doctorClient.getDoctorById(anyLong())).thenReturn(doctor("Dr. Vikram Mehta"));
     }
@@ -95,7 +110,7 @@ class AppointmentApiIntegrationTest {
                 .andExpect(jsonPath("$.doctorName").value("Dr. Vikram Mehta"))
                 .andExpect(jsonPath("$.status").value("SCHEDULED"));
 
-        assertThat(appointmentRepository.findAll()).singleElement().satisfies(row -> {
+        assertThat(allInClinic()).singleElement().satisfies(row -> {
             assertThat(row.getPatientId()).isEqualTo(1L);
             assertThat(row.getDoctorId()).isEqualTo(7L);
             assertThat(row.getPatientName()).isEqualTo("Asha Rao");
@@ -109,7 +124,7 @@ class AppointmentApiIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.doctorId").value(7));
 
-        assertThat(appointmentRepository.count()).isEqualTo(1);
+        assertThat(countInClinic()).isEqualTo(1);
     }
 
     @Test
@@ -117,7 +132,7 @@ class AppointmentApiIntegrationTest {
         mockMvc.perform(as(doctorToken(7L), post(URL)).content(bookingJson(1L, 8L, tomorrow())))
                 .andExpect(status().isForbidden());
 
-        assertThat(appointmentRepository.count()).isZero();
+        assertThat(countInClinic()).isZero();
         verify(patientClient, never()).getPatientById(any());
     }
 
@@ -126,7 +141,7 @@ class AppointmentApiIntegrationTest {
         mockMvc.perform(as(doctorToken(null), post(URL)).content(bookingJson(1L, 7L, tomorrow())))
                 .andExpect(status().isForbidden());
 
-        assertThat(appointmentRepository.count()).isZero();
+        assertThat(countInClinic()).isZero();
     }
 
     @Test
@@ -138,7 +153,7 @@ class AppointmentApiIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value(404));
 
-        assertThat(appointmentRepository.count()).isZero();
+        assertThat(countInClinic()).isZero();
     }
 
     @Test
@@ -150,7 +165,7 @@ class AppointmentApiIntegrationTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.status").value(503));
 
-        assertThat(appointmentRepository.count()).isZero();
+        assertThat(countInClinic()).isZero();
     }
 
     @Test
@@ -160,7 +175,7 @@ class AppointmentApiIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors.appointmentDateTime").exists());
 
-        assertThat(appointmentRepository.count()).isZero();
+        assertThat(countInClinic()).isZero();
     }
 
     @Test
@@ -172,7 +187,7 @@ class AppointmentApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
 
-        assertThat(appointmentRepository.findById(own.getId()).orElseThrow().getStatus())
+        assertThat(inClinicById(own.getId()).getStatus())
                 .isEqualTo(AppointmentStatus.COMPLETED);
     }
 
@@ -184,7 +199,7 @@ class AppointmentApiIntegrationTest {
                         .content("{\"status\":\"CANCELLED\"}"))
                 .andExpect(status().isForbidden());
 
-        assertThat(appointmentRepository.findById(other.getId()).orElseThrow().getStatus())
+        assertThat(inClinicById(other.getId()).getStatus())
                 .isEqualTo(AppointmentStatus.SCHEDULED);
     }
 
@@ -195,7 +210,7 @@ class AppointmentApiIntegrationTest {
         mockMvc.perform(as(doctorToken(7L), delete(URL + "/" + own.getId())))
                 .andExpect(status().isForbidden());
 
-        assertThat(appointmentRepository.existsById(own.getId())).isTrue();
+        assertThat(existsInClinic(own.getId())).isTrue();
     }
 
     @Test
@@ -205,7 +220,7 @@ class AppointmentApiIntegrationTest {
         mockMvc.perform(as(adminToken(), delete(URL + "/" + appointment.getId())))
                 .andExpect(status().isNoContent());
 
-        assertThat(appointmentRepository.existsById(appointment.getId())).isFalse();
+        assertThat(existsInClinic(appointment.getId())).isFalse();
     }
 
     @Test
@@ -226,8 +241,33 @@ class AppointmentApiIntegrationTest {
         verify(doctorClient, never()).getDoctorById(any());
     }
 
+    /**
+     * Every row written through the application has to declare its clinic: the V5 policy rejects
+     * an insert whose clinic_id is not the one in app.clinic_id, and a read without the setting
+     * comes back empty, so the probes above run inside the clinic too.
+     */
+    private <T> T inClinic(Supplier<T> work) {
+        return ClinicContext.callInClinic(CLINIC_ID, work);
+    }
+
+    private List<Appointment> allInClinic() {
+        return inClinic(appointmentRepository::findAll);
+    }
+
+    private long countInClinic() {
+        return inClinic(appointmentRepository::count);
+    }
+
+    private Appointment inClinicById(Long id) {
+        return inClinic(() -> appointmentRepository.findById(id)).orElseThrow();
+    }
+
+    private boolean existsInClinic(Long id) {
+        return inClinic(() -> appointmentRepository.existsById(id));
+    }
+
     private Appointment seed(Long patientId, Long doctorId) {
-        return appointmentRepository.save(Appointment.builder()
+        return inClinic(() -> appointmentRepository.save(Appointment.builder()
                 .clinicId(CLINIC_ID)
                 .patientId(patientId)
                 .doctorId(doctorId)
@@ -235,7 +275,7 @@ class AppointmentApiIntegrationTest {
                 .doctorName("Stored Doctor")
                 .appointmentDateTime(tomorrow())
                 .status(AppointmentStatus.SCHEDULED)
-                .build());
+                .build()));
     }
 
     private MockHttpServletRequestBuilder as(String token, MockHttpServletRequestBuilder request) {

@@ -133,6 +133,10 @@ services:
       APPOINTMENT_DB_NAME: ${APPOINTMENT_POSTGRES_DB}
       APPOINTMENT_DB_USER: ${APPOINTMENT_POSTGRES_USER}
       APPOINTMENT_DB_PASSWORD: ${APPOINTMENT_POSTGRES_PASSWORD}
+      # The app connects as the ordinary role V5 creates, not as the owner above: a superuser
+      # bypasses row-level security, which would turn the clinic policy into decoration.
+      APPOINTMENT_DB_APP_USER: ${APPOINTMENT_DB_APP_USER:-careconnect_app}
+      APPOINTMENT_DB_APP_PASSWORD: ${APPOINTMENT_DB_APP_PASSWORD}
       SERVER_PORT: 8082
       EUREKA_SERVICE_URL: http://eureka-server:8761/eureka/
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}

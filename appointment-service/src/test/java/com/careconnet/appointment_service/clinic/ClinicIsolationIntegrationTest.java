@@ -37,6 +37,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.careconnet.appointment_service.TestcontainersConfiguration;
 import com.careconnet.appointment_service.client.DoctorClient;
@@ -49,8 +50,10 @@ import com.careconnet.appointment_service.dto.PatientResponse;
 import com.careconnet.appointment_service.entity.Appointment;
 import com.careconnet.appointment_service.entity.AppointmentStatus;
 import com.careconnet.appointment_service.repository.AppointmentRepository;
+import com.careconnet.appointment_service.security.ClinicContext;
 import com.careconnet.appointment_service.service.AppointmentService;
 import com.careconnet.appointment_service.support.TestAuth;
+import com.careconnet.appointment_service.support.TestDatabase;
 
 import feign.FeignException;
 import feign.Request;
@@ -104,7 +107,10 @@ class ClinicIsolationIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired AppointmentService service;
     @Autowired AppointmentRepository appointmentRepository;
-    @Autowired JdbcTemplate jdbc;
+    @Autowired PostgreSQLContainer postgres;
+
+    /** The container owner is a superuser, so it sees every clinic: fixtures and raw probes only. */
+    private static JdbcTemplate ownerJdbc;
 
     @Value("${app.jwt.secret}")
     String jwtSecret;
@@ -117,7 +123,10 @@ class ClinicIsolationIntegrationTest {
     @BeforeEach
     void seed() {
         TestAuth.clear();
-        appointmentRepository.deleteAll();
+        if (ownerJdbc == null) {
+            ownerJdbc = TestDatabase.ownerJdbc(postgres);
+        }
+        TestDatabase.truncateAppointments(ownerJdbc);
         when(patientClient.getPatientById(anyLong())).thenReturn(patient("Asha", "Rao"));
         when(doctorClient.getDoctorById(anyLong())).thenReturn(doctor("Dr. Alpha One"));
 
@@ -322,8 +331,9 @@ class ClinicIsolationIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value(404));
 
-        assertThat(appointmentRepository.findById(clinicTwoId)).isPresent();
-        assertThat(appointmentRepository.count()).isEqualTo(ONE_TOTAL + (long) TWO_TOTAL);
+        assertThat(ownerJdbc.queryForObject(
+                "select count(*) from appointments where id = ?", Integer.class, clinicTwoId)).isEqualTo(1);
+        assertThat(totalRows()).isEqualTo(ONE_TOTAL + TWO_TOTAL);
     }
 
     /**
@@ -343,7 +353,7 @@ class ClinicIsolationIntegrationTest {
                 .andExpect(jsonPath("$.error").value("Not Found"))
                 .andExpect(jsonPath("$.path").value(URL));
 
-        assertThat(appointmentRepository.count()).isEqualTo(ONE_TOTAL + (long) TWO_TOTAL);
+        assertThat(totalRows()).isEqualTo(ONE_TOTAL + TWO_TOTAL);
     }
 
     @Test
@@ -408,9 +418,13 @@ class ClinicIsolationIntegrationTest {
         return builder.signWith(key).compact();
     }
 
+    /**
+     * Written through the application, so it has to declare its clinic: the V5 policy rejects an
+     * insert whose clinic_id is not the one in app.clinic_id.
+     */
     private Long row(long clinicId, long patientId, long doctorId, String patientName,
                      String doctorName, LocalDateTime when, AppointmentStatus status) {
-        return appointmentRepository.save(Appointment.builder()
+        return ClinicContext.callInClinic(clinicId, () -> appointmentRepository.save(Appointment.builder()
                 .clinicId(clinicId)
                 .patientId(patientId)
                 .doctorId(doctorId)
@@ -418,7 +432,7 @@ class ClinicIsolationIntegrationTest {
                 .doctorName(doctorName)
                 .appointmentDateTime(when)
                 .status(status)
-                .build()).getId();
+                .build()).getId());
     }
 
     private static String bookingJson(Long patientId, Long doctorId, LocalDateTime when) {
@@ -428,19 +442,23 @@ class ClinicIsolationIntegrationTest {
     }
 
     private Long clinicIdOf(Long id) {
-        return jdbc.queryForObject("select clinic_id from appointments where id = ?", Long.class, id);
+        return ownerJdbc.queryForObject("select clinic_id from appointments where id = ?", Long.class, id);
     }
 
     private Long patientIdOf(Long id) {
-        return jdbc.queryForObject("select patient_id from appointments where id = ?", Long.class, id);
+        return ownerJdbc.queryForObject("select patient_id from appointments where id = ?", Long.class, id);
     }
 
     private String statusOf(Long id) {
-        return jdbc.queryForObject("select status from appointments where id = ?", String.class, id);
+        return ownerJdbc.queryForObject("select status from appointments where id = ?", String.class, id);
     }
 
     private Long newestId() {
-        return jdbc.queryForObject("select max(id) from appointments", Long.class);
+        return ownerJdbc.queryForObject("select max(id) from appointments", Long.class);
+    }
+
+    private int totalRows() {
+        return ownerJdbc.queryForObject("select count(*) from appointments", Integer.class);
     }
 
     private static PatientResponse patient(String firstName, String lastName) {

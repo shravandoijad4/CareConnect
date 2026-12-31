@@ -333,9 +333,50 @@ Spring the container's superuser credentials.
 `ALTER DEFAULT PRIVILEGES` in V11 grants the app role DML on *future* tables automatically, which
 is convenient and slightly broad. And appointment-service has no RLS yet — that is Stage 5b.
 
-### Stage 5b — Row-Level Security in appointment-service
+### Stage 5b — Row-Level Security in appointment-service ✅ done 2026-12-31
 
-- The same two-role split and the same `app.clinic_id` policy on `appointments`.
+The same finding, checked again rather than assumed: `select usesuper, usebypassrls from pg_user
+where usename = current_user` against the live `appointment_db` answered `t, t`. The service
+connected as `careconnect`, a **superuser with BYPASSRLS**, so policies alone would have been
+decoration here too.
+
+**Two database roles**, exactly as in 5a:
+
+| Role | Used by | Why |
+|---|---|---|
+| `careconnect` (owner, superuser) | Flyway migrations, ops scripts | bypassing RLS is what lets a migration or a data fix touch every clinic |
+| `careconnect_app` (NOSUPERUSER, NOBYPASSRLS) | the running service | the policy actually applies to it |
+
+`V5__row_level_security.sql` creates the second role (idempotently, in a `DO` block, with the
+password as a single-quoted literal for the Flyway placeholder reason 5a found), grants it DML on
+`appointments` and `USAGE, SELECT` on the sequences, sets `ALTER DEFAULT PRIVILEGES` so a later
+migration's table needs no remembered grant, then enables and **forces** RLS on `appointments`
+with one `appointments_clinic_isolation` policy carrying both `USING` and `WITH CHECK`.
+
+**This stage is simpler than 5a, and that is the point.** There is no `users` table here, so
+nothing reads a row before the clinic is known and there is no exception to carve out.
+`appointments` fails closed: no `app.clinic_id` means no rows and no writes, full stop.
+
+**The `SET LOCAL` mechanism** is a straight port: `security/ClinicContext` (next to `CurrentUser`
+and `TokenDetails`, since it is the caller's tenant identity and this service has no `clinic`
+package) and `config/ClinicScopedTransactionManager` + `config/RowLevelSecurityConfig`. `SET LOCAL`,
+never `SET`, for the same pooled-connection reason.
+
+**New environment variables:** `APPOINTMENT_DB_APP_USER` (default `careconnect_app`) and
+`APPOINTMENT_DB_APP_PASSWORD` (no default — the service refuses to start without it).
+
+**Verified:** appointment-service 67 tests pass (59 before, plus 8 in
+`RowLevelSecurityIntegrationTest`), patient-service 62 unchanged. The tests connect as
+`careconnect_app`: `@ServiceConnection` had to go from `TestcontainersConfiguration`, because it
+hands Spring the container's superuser credentials.
+
+**The proof that it is real**, with the `AppointmentSpecifications.inClinic(...)` line deleted from
+`AppointmentService.getAll`: `ClinicIsolationIntegrationTest` 18/18 **pass** — the database
+filtered. The same deletion failed 8 of those 18 in Stage 4.
+
+**Known gaps:** the `ALTER DEFAULT PRIVILEGES` is convenient and slightly broad, the same trade-off
+5a took. The role's password still reaches the database through a migration rather than through
+infrastructure provisioning, also as in 5a.
 
 ### Stage 6 — Onboarding a clinic
 

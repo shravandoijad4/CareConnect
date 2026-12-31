@@ -24,9 +24,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import com.careconnet.appointment_service.client.DoctorClient;
 import com.careconnet.appointment_service.client.PatientClient;
@@ -38,6 +40,7 @@ import com.careconnet.appointment_service.entity.AppointmentStatus;
 import com.careconnet.appointment_service.repository.AppointmentRepository;
 import com.careconnet.appointment_service.service.AppointmentService;
 import com.careconnet.appointment_service.support.TestAuth;
+import com.careconnet.appointment_service.support.TestDatabase;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -81,6 +84,12 @@ class AppointmentListingIntegrationTest {
     @Autowired
     MockMvc mockMvc;
 
+    @Autowired
+    PostgreSQLContainer postgres;
+
+    /** The container owner is a superuser, so it sees every clinic: fixtures and raw probes only. */
+    private static JdbcTemplate ownerJdbc;
+
     @Value("${app.jwt.secret}")
     String jwtSecret;
 
@@ -89,7 +98,10 @@ class AppointmentListingIntegrationTest {
     @BeforeEach
     void seed() {
         TestAuth.set("admin@careconnect.test", "ADMIN", CLINIC_ID, null);
-        appointmentRepository.deleteAll();
+        if (ownerJdbc == null) {
+            ownerJdbc = TestDatabase.ownerJdbc(postgres);
+        }
+        TestDatabase.truncateAppointments(ownerJdbc);
 
         List<Appointment> rows = new ArrayList<>();
         for (int i = 0; i < UPCOMING; i++) {
