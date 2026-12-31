@@ -6,9 +6,10 @@ import type { Theme } from '../App';
 interface LoginPageProps {
   theme: Theme;
   onToggleTheme: () => void;
+  onShowRegister: () => void;
 }
 
-export default function LoginPage({ theme, onToggleTheme }: LoginPageProps) {
+export default function LoginPage({ theme, onToggleTheme, onShowRegister }: LoginPageProps) {
   const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -138,6 +139,13 @@ export default function LoginPage({ theme, onToggleTheme }: LoginPageProps) {
           <button className="btn primary" type="submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
+
+          <p className="auth-switch">
+            New clinic?{' '}
+            <button type="button" className="link-btn" onClick={onShowRegister}>
+              Register your clinic
+            </button>
+          </p>
         </form>
       </div>
     </div>

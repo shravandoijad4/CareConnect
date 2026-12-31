@@ -4,11 +4,13 @@ import AuditPage from './pages/AuditPage';
 import DoctorsPage from './pages/DoctorsPage';
 import AppointmentsPage from './pages/AppointmentsPage';
 import LoginPage from './pages/LoginPage';
+import RegisterClinicPage from './pages/RegisterClinicPage';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { ToastProvider } from './components/Toast';
 
 export type Theme = 'dark' | 'light';
 type Page = 'patients' | 'doctors' | 'appointments' | 'audit';
+type PreAuthScreen = 'login' | 'register';
 
 const THEME_KEY = 'careconnect.theme';
 
@@ -54,9 +56,18 @@ function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }
 function Shell({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
   const { session, isAdmin, logout } = useAuth();
   const [page, setPage] = useState<Page>('patients');
+  const [preAuth, setPreAuth] = useState<PreAuthScreen>('login');
 
   if (!session) {
-    return <LoginPage theme={theme} onToggleTheme={onToggleTheme} />;
+    return preAuth === 'register' ? (
+      <RegisterClinicPage
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        onBackToLogin={() => setPreAuth('login')}
+      />
+    ) : (
+      <LoginPage theme={theme} onToggleTheme={onToggleTheme} onShowRegister={() => setPreAuth('register')} />
+    );
   }
 
   const current: Page = page === 'audit' && !isAdmin ? 'patients' : page;
