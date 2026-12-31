@@ -58,6 +58,13 @@ function Invoke-ClinicSql([string]$sql) {
     docker exec -i $container psql -U $user -d $db -v ON_ERROR_STOP=1 -c $sql
 }
 
+# -t -A strips the header, the rule and the row count, so the caller gets the bare value.
+# psql's table output is several lines, and PowerShell's -match on a string ARRAY filters it
+# instead of returning a boolean, which silently makes every existence check true.
+function Get-ClinicSqlValue([string]$sql) {
+    ((docker exec -i $container psql -U $user -d $db -v ON_ERROR_STOP=1 -t -A -c $sql) -join '').Trim()
+}
+
 $slug = if ($Approve) { $Approve } elseif ($Disable) { $Disable } else { $null }
 if ($slug) {
     $slug = $slug.Trim().ToLowerInvariant()
@@ -70,11 +77,15 @@ if ($slug) {
 }
 
 if ($Approve) {
-    $before = Invoke-ClinicSql "select enabled from clinics where slug = '$slug';"
+    $before = Get-ClinicSqlValue "select enabled from clinics where slug = '$slug';"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    if ($before -notmatch '\bf\b|\bt\b') {
+    if (-not $before) {
         Write-Host "No clinic with address '$slug'." -ForegroundColor Yellow
         exit 1
+    }
+    if ($before -eq 't') {
+        Write-Host "'$slug' is already approved." -ForegroundColor Yellow
+        return
     }
 
     Write-Host "Approving '$slug'..." -ForegroundColor Cyan
@@ -88,6 +99,13 @@ select id, slug, name, enabled from clinics where slug = '$slug';
 }
 
 if ($Disable) {
+    $before = Get-ClinicSqlValue "select enabled from clinics where slug = '$slug';"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if (-not $before) {
+        Write-Host "No clinic with address '$slug'." -ForegroundColor Yellow
+        exit 1
+    }
+
     Write-Host "Disabling '$slug'..." -ForegroundColor Cyan
     Invoke-ClinicSql @"
 update clinics set enabled = false where slug = '$slug';
