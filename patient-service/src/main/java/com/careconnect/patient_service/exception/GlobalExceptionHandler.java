@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import com.careconnect.patient_service.logging.RequestContext;
+import com.careconnect.patient_service.provisioning.ClinicProvisioningException;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -77,6 +78,24 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleDuplicateLicense(DuplicateLicenseException ex) {
         log.warn("Rejected duplicate license number"); // don't put the license in logs
         return build(HttpStatus.CONFLICT, ex.getMessage(), null);
+    }
+
+    @ExceptionHandler(DuplicateClinicSlugException.class)
+    public ResponseEntity<ApiError> handleDuplicateClinicSlug(DuplicateClinicSlugException ex) {
+        log.warn("Rejected duplicate clinic slug on registration");
+        return build(HttpStatus.CONFLICT, ex.getMessage(), null);
+    }
+
+    @ExceptionHandler(ClinicProvisioningException.class)
+    public ResponseEntity<ApiError> handleClinicProvisioning(ClinicProvisioningException ex) {
+        log.warn("Clinic registration refused: {}", ex.getMessage());
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), null);
+    }
+
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiError> handleTooManyRequests(TooManyRequestsException ex) {
+        log.warn("Rate limit hit");
+        return build(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage(), null);
     }
 
     // 401: wrong email or password at login

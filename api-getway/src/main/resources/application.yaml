@@ -34,7 +34,7 @@ spring:
             - id: patient-service
               uri: lb://patient-service
               predicates:
-                - Path=/api/auth/**,/api/patients/**,/api/doctors/**,/api/users/**,/api/audit-logs/**
+                - Path=/api/auth/**,/api/clinics/**,/api/patients/**,/api/doctors/**,/api/users/**,/api/audit-logs/**
             - id: appointment-service
               uri: lb://appointment-service
               predicates:

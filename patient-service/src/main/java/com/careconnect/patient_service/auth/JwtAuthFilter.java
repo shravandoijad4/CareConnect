@@ -56,6 +56,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
         userRepository.findByEmail(email)
                 .filter(User::isEnabled) // a disabled account stops working immediately, even with a valid token
+                .filter(user -> user.getClinic().isEnabled())
                 .ifPresent(user -> {
                     var auth = new UsernamePasswordAuthenticationToken(
                             user.getEmail(), null,

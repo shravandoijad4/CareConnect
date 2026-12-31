@@ -3,12 +3,14 @@ package com.careconnect.patient_service.auth;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import com.careconnect.patient_service.clinic.Clinic;
 import com.careconnect.patient_service.clinic.ClinicContext;
 import com.careconnect.patient_service.clinic.ClinicRepository;
+import com.careconnect.patient_service.provisioning.ClinicProvisioner;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 @Component
+@Profile("!" + ClinicProvisioner.PROFILE)
 @RequiredArgsConstructor
 public class AdminSeeder implements ApplicationRunner {
 

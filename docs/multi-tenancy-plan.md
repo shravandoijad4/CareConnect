@@ -378,14 +378,138 @@ filtered. The same deletion failed 8 of those 18 in Stage 4.
 5a took. The role's password still reaches the database through a migration rather than through
 infrastructure provisioning, also as in 5a.
 
-### Stage 6 — Onboarding a clinic
+### Stage 6 — Onboarding a clinic ✅ done 2026-12-31
 
-- A script, not a public endpoint, that creates a clinic and its first admin.
-- Public self-signup can come later; an endpoint that creates tenants is an endpoint worth
-  attacking.
+**Shape:** `POST /api/clinics/register`, public and unauthenticated. It creates the `clinics` row
+and that clinic's first ADMIN in one transaction - and the clinic is **`enabled = false`**, so the
+admin exists, their password is valid, and login is refused. An operator approves the clinic
+separately (`scripts/clinics.ps1 -Approve <slug>`), and only then does anything work.
 
-**Done when:** a second clinic can be created, its admin logs in and sees an empty patient
-list.
+The first design was ops-only: a `provision` profile and `scripts/new-clinic.ps1`, with no endpoint
+at all, because an endpoint whose job is to create tenants is worth attacking. The endpoint is back
+because what it creates is inert. A stranger can fill a table with rows nobody can log into; they
+cannot obtain access, because access is the operator's decision, taken out of band. The ops path
+was kept, for the clinic that signs up over the phone and for a deployment whose web entry point is
+not reachable, and it now calls the same `ClinicProvisioningService` - one transaction, one set of
+rules, one disabled result, one approval. Nothing about the by-hand path is privileged.
+
+**The connection is the whole problem again, exactly as in Stage 5a.** V11 grants the application
+role `SELECT` on `clinics` and nothing more, and the forced `WITH CHECK` on `users` rejects an
+insert into a clinic the session is not already in. Registration therefore connects as the
+**owner**, and it gets those credentials from `spring.flyway.url/user/password` - the properties
+Flyway already resolves - rather than from new environment variables. One place configures the
+owner, and no deployment can set one half of it without the other.
+
+The work is plain JDBC on that connection, not the repositories: the `EntityManagerFactory` is
+bound to the application role's `DataSource`, so a repository could not reach the owner's session
+even if it wanted to. One connection, `autoCommit` off, clinic, admin and audit row, commit - so a
+duplicate slug or a duplicate email fails having written nothing. The `DataSource` is a
+`DriverManagerDataSource`, not a pool: a registration is rare, and a pool of idle owner connections
+would keep the privilege the two-role split exists to remove from the request path.
+
+**`ClinicContext` is not used, and could not be.** It feeds `ClinicScopedTransactionManager`, which
+is a JPA transaction manager; this runs no JPA transaction. More fundamentally there is a
+chicken-and-egg: the clinic id does not exist until the first insert of the same transaction. What
+the code does instead is issue `select set_config('app.clinic_id', <new id>, true)` *between* the
+inserts - belt and braces, since the owner bypasses RLS anyway, but it keeps the `users` and
+`audit_logs` `WITH CHECK` satisfiable in a deployment whose owner is not a superuser.
+
+**`Clinic.enabled` is now the only thing standing between a stranger and the data.** It had been
+dead since Stage 1 - the business lever for "this clinic stopped paying", checked nowhere. Now
+`AuthService.login` refuses (as `InvalidCredentialsException`, the same answer as a wrong password:
+whether a clinic is suspended, or merely unapproved, is not something a stranger should be able to
+probe) and `JwtAuthFilter` filters on it next to `User::isEnabled`, so an **already-issued token
+stops working at once** instead of lasting up to an hour. `User.clinic` is `EAGER`, so that check
+costs no extra query.
+
+**Known hole in that:** appointment-service does not check it. It has no users table and no call to
+patient-service, so a token issued while a clinic was enabled keeps working there until it expires.
+Closing it means either an `enabled` flag mirrored across the service boundary or a shorter token
+life; neither is in this stage.
+
+**What a stranger learns.** The response is `202 Accepted` with `{"status":"PENDING_APPROVAL",
+"message": ...}` and nothing else - no clinic id, no user id, no token. A duplicate email answers
+`409`, which does tell an attacker that the address is registered *somewhere*. That is accepted:
+`users.email` is globally unique on purpose (one person, one login), so the alternative is
+pretending to succeed and leaving a real customer with an account that silently does not exist.
+Login remains constant-time and uniform, so the oracle is only here, and the rate limit bounds how
+fast it can be used.
+
+**Rate limiting, without a dependency.** `RegistrationRateLimiter` is an in-memory sliding window:
+5 per caller per hour by default, plus 60 per hour across all callers. The caller is the first
+`X-Forwarded-For` entry (every request arrives from the gateway, so the socket address is the
+gateway's for everyone) falling back to the socket address - a header, therefore forgeable by
+anyone who can reach the service directly, which is exactly what the second window is for. The
+limits are properties: `app.registration.max-per-caller`, `max-total`, `window`. It is deliberately
+not a library: counts are lost on restart and are per instance, not shared across a cluster, and
+that is enough to turn "ten thousand clinics overnight" into "a handful an hour", which is all an
+approval queue needs. A real deployment with several instances wants the limit at the gateway or in
+Redis. A body that fails Bean Validation never reaches the limiter, so malformed spam is unlimited -
+it writes nothing, so what it costs is CPU.
+
+**Audited.** Registration writes one `audit_logs` row in the new clinic: `CREATE`/`CLINIC`, the new
+clinic's id, `performed_by` = the registering admin's email, plus the request id and client IP the
+request already carries, and details naming the slug and whether it came from `SELF_REGISTRATION`
+or `OPS_SCRIPT`. `performed_by` is normally the authenticated user and here there is none, so it
+names the only person involved - the account that was just created. The alternative, leaving it
+unaudited, means the single most security-relevant write in the system is the one with no trail;
+and a clinic's own audit history then starts with how it came to exist.
+
+**Slug rules:** lowercase letters, digits and single inner hyphens, 3 to 63 characters (a DNS
+label), not one of ~45 reserved names (`www`, `api`, `admin`, `app`, `default`, `actuator`,
+`patients`, ...). It becomes `sunrise.yourproduct.com` later, so it has to be a valid hostname label
+that is not also one of ours. The `@Pattern` on the request record and the check in the service
+share one constant, so the endpoint and the ops path cannot drift apart.
+
+**`SecurityConfig`:** `POST /api/clinics/register` is `permitAll`, before `anyRequest()`. The rule
+is method-specific and path-exact, so `GET /api/clinics/register`, `GET /api/clinics` and
+`POST /api/clinics` all still fall through to `authenticated()` - tested. The gateway gained
+`/api/clinics/**` on its patient-service route, so the endpoint is reachable at :8080 like the rest.
+
+**Approving and suspending, the operator's side:**
+
+```
+./scripts/clinics.ps1                     # what is waiting
+./scripts/clinics.ps1 -All                # every clinic
+./scripts/clinics.ps1 -Approve sunrise    # let them in
+./scripts/clinics.ps1 -Disable sunrise    # shut them off, effective immediately
+```
+
+psql inside `patient-db` as the owner, in the house style of `db.ps1` and `seed.ps1`. Not an
+endpoint: approval is the moment a stranger becomes a tenant, so it needs credentials nothing on
+the internet has.
+
+**Creating one by hand** (same service, same disabled result, then the same approval):
+
+```
+./scripts/new-clinic.ps1 -Slug sunrise -Name "Sunrise Clinic" -AdminEmail admin@sunrise.example
+./scripts/new-clinic.ps1 ... -Mode host
+./scripts/clinics.ps1 -Approve sunrise
+```
+
+`application-provision.yml` still sets `spring.main.web-application-type: none` and
+`eureka.client.enabled: false`, so a by-hand run can never be routed a real request; `SecurityConfig`
+is `@ConditionalOnWebApplication(type = SERVLET)` to make that possible, and the condition is on the
+web type rather than a profile name so that no profile anyone invents can switch the HTTP rules off
+while HTTP is still being served. `AdminSeeder` is `@Profile("!provision")`. Flyway still runs, so a
+by-hand run cannot land on a schema older than the jar. The password is never a script parameter:
+`new-clinic.ps1` prompts twice with `-AsSecureString` and passes it as the environment variable
+`APP_PROVISION_ADMIN_PASSWORD`, which stays out of shell history and out of the command line that
+Task Manager and `ps` show.
+
+**Verified:** patient-service 83 tests pass (62 before this stage), appointment-service 67 unchanged.
+`ClinicRegistrationIntegrationTest` is the stage's own suite: registration creates exactly one
+disabled clinic with one ADMIN in it (read back with SQL as the owner), that admin cannot log in,
+after approval they can and the token carries the new `clinic_id`, their patient list is empty and
+the default clinic's patient is a 404, duplicate slug and duplicate email - in the same clinic and
+in another one - are refused with the row counts unchanged, bad and reserved slugs are refused, the
+password is a BCrypt hash, the 6th registration from one caller is a 429 in the `ApiError` shape,
+and nothing else under `/api/clinics` is public.
+
+**Known gaps:** the rate limit is per instance and lost on restart. Nothing emails the operator that
+a clinic is waiting - they have to run the script. Nothing deletes a clinic (see the open question
+on offboarding). `clinics` is still readable by every clinic, as Stage 5a noted. And
+appointment-service still honours tokens from a suspended clinic until they expire.
 
 ### Stage 7 — Isolation test suite
 
@@ -405,8 +529,11 @@ visible change is showing the clinic name in the header.
 
 ## Open questions
 
-- **Who may create clinics?** A platform-level role, or ops-only script access? Stage 6
-  assumes script-only.
+- **Who may create clinics?** Anyone - `POST /api/clinics/register` is public, because what it
+  creates is disabled and therefore worthless until approved. Who may *approve* one is the real
+  question, and the answer is ops-only, through `scripts/clinics.ps1`, which needs the database
+  owner's credentials. A platform-level role above ADMIN is the next step if approval ever has
+  to happen without a shell.
 - **What happens when a clinic leaves?** Data export and deletion are a legal obligation,
   not a feature. Not yet designed.
 - **Per-clinic settings** (branding, working hours, appointment length) are not in this

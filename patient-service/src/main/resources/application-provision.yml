@@ -1,0 +1,23 @@
+# Extra settings used only by an onboarding run (--spring.profiles.active=provision).
+#
+# Merged on top of application.yml, so only the differences go here. The point of the profile is
+# that a run which creates one clinic does nothing else: no HTTP port is bound and nothing is
+# registered in Eureka, so the gateway can never route a real request to a container that is
+# about to exit. Flyway still runs, so onboarding cannot land on a schema older than the jar.
+
+spring:
+  main:
+    web-application-type: none    # no servlet container, no port 8081, no security filter chain
+    banner-mode: off
+
+eureka:
+  client:
+    enabled: false                # do not register, do not fetch the registry
+    register-with-eureka: false
+    fetch-registry: false
+
+logging:
+  level:
+    org.hibernate.SQL: WARN       # an operator reading a terminal does not want the startup SQL
+  file:
+    name: ""                      # a one-shot ops tool reports to the terminal; it leaves no log file

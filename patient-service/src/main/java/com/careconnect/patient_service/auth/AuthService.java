@@ -45,7 +45,7 @@ public class AuthService {
         boolean passwordOk = passwordEncoder.matches(
                 request.password(), user != null ? user.getPasswordHash() : dummyHash);
 
-        if (user == null || !passwordOk || !user.isEnabled()) {
+        if (user == null || !passwordOk || !user.isEnabled() || !user.getClinic().isEnabled()) {
             throw new InvalidCredentialsException();
         }
 

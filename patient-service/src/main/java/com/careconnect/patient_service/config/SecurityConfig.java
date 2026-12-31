@@ -3,6 +3,7 @@ package com.careconnect.patient_service.config;
 import java.io.IOException;
 import java.time.LocalDateTime;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -24,8 +25,16 @@ import com.careconnect.patient_service.logging.RequestContext;
 import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Who may call what. Every request passes through this filter chain before reaching a controller. */
+/**
+ * Who may call what. Every request passes through this filter chain before reaching a controller.
+ *
+ * Conditional on there being a servlet web application at all: an onboarding run
+ * (--spring.profiles.active=provision) starts no HTTP server, so HttpSecurity does not exist and
+ * there is nothing to secure. The condition is on the web type, not on a profile name, so no
+ * profile anyone invents can switch the HTTP rules off while HTTP is still being served.
+ */
 @Configuration
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfig {
 
     @Bean
@@ -41,6 +50,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll() // browser CORS preflight
                         .requestMatchers("/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/clinics/register").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         // API docs (springdoc): the page and JSON only describe endpoints, they hold no patient data.
                         // The "prod" profile turns springdoc off (application-prod.yml), so in production
